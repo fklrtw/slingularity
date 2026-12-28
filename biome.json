@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!check-configs.js"]
+    "includes": ["**", "!check-configs.js", "!CHANGELOG.md"]
   },
   "formatter": {
     "enabled": true,
