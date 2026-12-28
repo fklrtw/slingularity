@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/fklrtw/slingularity/compare/slingularity-v0.1.0...slingularity-v0.2.0) (2026-12-28)
+
+
+### Features
+
+* add demo player, presets, and cockpit HUD ([df534de](https://github.com/fklrtw/slingularity/commit/df534de46e5679b0d7c388263fbb5c3b516bd089))
+
 ## 0.1.0 (2026-11-24)
 
 ### Features
