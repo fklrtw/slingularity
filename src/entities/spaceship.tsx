@@ -1,37 +1,36 @@
-import { useGLTF, Trail, type MeshLineGeometry, Cone, useTexture } from '@react-three/drei';
-import React, { useMemo } from 'react';
+import { Cone, type MeshLineGeometry, Trail, useGLTF, useTexture } from '@react-three/drei';
+import type React from 'react';
+import { useMemo } from 'react';
 import {
+  Color,
   type Mesh,
-  type Object3D,
-  Vector3,
   MeshStandardMaterial,
+  type Object3D,
   RepeatWrapping,
   ShaderMaterial,
   UniformsLib,
   UniformsUtils,
-  Color,
+  Vector3,
 } from 'three';
+import { APP_SUN_POS } from '../app.config';
 import { useSpaceshipSimulation } from '../hooks/use-spaceship-simulation';
+import { useThemeColors } from '../hooks/use-theme-colors';
+import { useGameStore } from '../store';
 import { AnnihilationBeam } from './annihilation-beam';
+import { PLANETS_PLANET_SHADER } from './planet.config';
 import { Shockwave } from './shockwave';
 import type { SystemRefData } from './solar-system';
 import {
+  SPACESHIP_COCKPIT_LIGHT,
   SPACESHIP_EMISSIVE_INTENSITY,
+  SPACESHIP_NAV_LIGHTS,
+  SPACESHIP_ROTATION,
+  SPACESHIP_SCALE,
+  SPACESHIP_THRUSTERS,
   SPACESHIP_TRAIL_DECAY,
   SPACESHIP_TRAIL_LENGTH,
   SPACESHIP_TRAIL_WIDTH,
-  SPACESHIP_THRUSTERS,
-  SPACESHIP_NAV_LIGHTS,
-  SPACESHIP_COCKPIT_LIGHT,
-  SPACESHIP_ROTATION,
-  SPACESHIP_SCALE,
 } from './spaceship.config';
-import { useThemeColors } from '../hooks/use-theme-colors';
-import { useGameStore } from '../store';
-import { APP_SUN_POS } from '../app.config';
-import {
-  PLANETS_PLANET_SHADER,
-} from './planet.config';
 
 /**
  * Spaceship vertex shader
@@ -164,19 +163,19 @@ export const spaceshipFragmentShader = `
  * Properties for the Spaceship component
  */
 interface SpaceshipProps {
-  initialPosition: Vector3
-  initialVelocity: Vector3
-  initialOrbitDirection: number
-  systemRef: React.RefObject<SystemRefData>
-  spaceshipRef: React.RefObject<Mesh | null>
-  resetCounter: number
+  initialPosition: Vector3;
+  initialVelocity: Vector3;
+  initialOrbitDirection: number;
+  systemRef: React.RefObject<SystemRefData>;
+  spaceshipRef: React.RefObject<Mesh | null>;
+  resetCounter: number;
 }
 
 function SpaceshipModel(props: {
-  position: Vector3
-  resetCounter: number
-  spaceshipRef: React.RefObject<Mesh | null>
-  spaceshipMeshRef: React.RefObject<Mesh | null>
+  position: Vector3;
+  resetCounter: number;
+  spaceshipRef: React.RefObject<Mesh | null>;
+  spaceshipMeshRef: React.RefObject<Mesh | null>;
 }) {
   // resolve model and texture paths relative to Vite base URL for subpath hosting
   const modelUrl = `${import.meta.env.BASE_URL}models/low_poly_space_ship.glb`;
@@ -191,8 +190,8 @@ function SpaceshipModel(props: {
     return t;
   }, [texture]);
 
-  const spaceshipDetail = useGameStore(s => s.settings.spaceshipDetail);
-  const shaderQuality = useGameStore(s => s.settings.shaders);
+  const spaceshipDetail = useGameStore((s) => s.settings.spaceshipDetail);
+  const shaderQuality = useGameStore((s) => s.settings.shaders);
   const { themePrimary } = useThemeColors();
 
   const model = useMemo(() => {
@@ -219,7 +218,7 @@ function SpaceshipModel(props: {
                 uLightRotation: { value: -0.5 },
                 uEmissiveIntensity: { value: SPACESHIP_EMISSIVE_INTENSITY },
                 uCameraPos: { value: new Vector3(0, 0, 100) },
-              }
+              },
             ]),
             vertexShader: spaceshipVertexShader,
             fragmentShader: spaceshipFragmentShader,
@@ -319,29 +318,67 @@ function SpaceshipModel(props: {
       name="spaceship-mesh"
       userData={{ resetCounter: props.resetCounter }}
     >
-      <primitive object={model} rotation={[Math.PI / 2, Math.PI, Math.PI]} scale={SPACESHIP_SCALE} />
+      <primitive
+        object={model}
+        rotation={[Math.PI / 2, Math.PI, Math.PI]}
+        scale={SPACESHIP_SCALE}
+      />
       {renderThrusters()}
 
       {/* Navigation lights (Yellow) */}
-      <group position={[-SPACESHIP_NAV_LIGHTS.position.x, SPACESHIP_NAV_LIGHTS.position.y, SPACESHIP_NAV_LIGHTS.position.z]}>
-        <pointLight intensity={SPACESHIP_NAV_LIGHTS.intensity} distance={SPACESHIP_NAV_LIGHTS.distance} color={SPACESHIP_NAV_LIGHTS.portColor} />
+      <group
+        position={[
+          -SPACESHIP_NAV_LIGHTS.position.x,
+          SPACESHIP_NAV_LIGHTS.position.y,
+          SPACESHIP_NAV_LIGHTS.position.z,
+        ]}
+      >
+        <pointLight
+          intensity={SPACESHIP_NAV_LIGHTS.intensity}
+          distance={SPACESHIP_NAV_LIGHTS.distance}
+          color={SPACESHIP_NAV_LIGHTS.portColor}
+        />
         <mesh>
           <sphereGeometry args={[SPACESHIP_NAV_LIGHTS.size, 32, 32]} />
-          <meshStandardMaterial color={SPACESHIP_NAV_LIGHTS.portColor} emissive={SPACESHIP_NAV_LIGHTS.portColor} emissiveIntensity={SPACESHIP_NAV_LIGHTS.emissiveIntensity} toneMapped={false} />
+          <meshStandardMaterial
+            color={SPACESHIP_NAV_LIGHTS.portColor}
+            emissive={SPACESHIP_NAV_LIGHTS.portColor}
+            emissiveIntensity={SPACESHIP_NAV_LIGHTS.emissiveIntensity}
+            toneMapped={false}
+          />
         </mesh>
       </group>
 
-      <group position={[SPACESHIP_NAV_LIGHTS.position.x, SPACESHIP_NAV_LIGHTS.position.y, SPACESHIP_NAV_LIGHTS.position.z]}>
-        <pointLight intensity={SPACESHIP_NAV_LIGHTS.intensity} distance={SPACESHIP_NAV_LIGHTS.distance} color={SPACESHIP_NAV_LIGHTS.starboardColor} />
+      <group
+        position={[
+          SPACESHIP_NAV_LIGHTS.position.x,
+          SPACESHIP_NAV_LIGHTS.position.y,
+          SPACESHIP_NAV_LIGHTS.position.z,
+        ]}
+      >
+        <pointLight
+          intensity={SPACESHIP_NAV_LIGHTS.intensity}
+          distance={SPACESHIP_NAV_LIGHTS.distance}
+          color={SPACESHIP_NAV_LIGHTS.starboardColor}
+        />
         <mesh>
           <sphereGeometry args={[SPACESHIP_NAV_LIGHTS.size, 32, 32]} />
-          <meshStandardMaterial color={SPACESHIP_NAV_LIGHTS.starboardColor} emissive={SPACESHIP_NAV_LIGHTS.starboardColor} emissiveIntensity={SPACESHIP_NAV_LIGHTS.emissiveIntensity} toneMapped={false} />
+          <meshStandardMaterial
+            color={SPACESHIP_NAV_LIGHTS.starboardColor}
+            emissive={SPACESHIP_NAV_LIGHTS.starboardColor}
+            emissiveIntensity={SPACESHIP_NAV_LIGHTS.emissiveIntensity}
+            toneMapped={false}
+          />
         </mesh>
       </group>
 
       {/* Cockpit internal glow */}
       <pointLight
-        position={[SPACESHIP_COCKPIT_LIGHT.position.x, SPACESHIP_COCKPIT_LIGHT.position.y, SPACESHIP_COCKPIT_LIGHT.position.z]}
+        position={[
+          SPACESHIP_COCKPIT_LIGHT.position.x,
+          SPACESHIP_COCKPIT_LIGHT.position.y,
+          SPACESHIP_COCKPIT_LIGHT.position.z,
+        ]}
         intensity={SPACESHIP_COCKPIT_LIGHT.intensity}
         distance={SPACESHIP_COCKPIT_LIGHT.distance}
         color={SPACESHIP_COCKPIT_LIGHT.color}
@@ -351,18 +388,13 @@ function SpaceshipModel(props: {
 }
 
 export function Spaceship(props: SpaceshipProps) {
-  const {
-    shockwaveRef,
-    spaceshipMeshRef,
-    laserPoints,
-    trailRef,
-  } = useSpaceshipSimulation(props);
+  const { shockwaveRef, spaceshipMeshRef, laserPoints, trailRef } = useSpaceshipSimulation(props);
 
   const { initialPosition, spaceshipRef, resetCounter } = props;
   const { themePrimary } = useThemeColors();
-  const debugEnabled = useGameStore(s => s.isDebug);
-  const shaderQuality = useGameStore(s => s.settings.shaders);
-  const detailLevel = useGameStore(s => s.settings.detailLevel);
+  const debugEnabled = useGameStore((s) => s.isDebug);
+  const shaderQuality = useGameStore((s) => s.settings.shaders);
+  const detailLevel = useGameStore((s) => s.settings.detailLevel);
 
   return (
     <group position={[0, 0, 0]}>
@@ -382,7 +414,7 @@ export function Spaceship(props: SpaceshipProps) {
           length={SPACESHIP_TRAIL_LENGTH}
           color={themePrimary}
           decay={SPACESHIP_TRAIL_DECAY}
-          attenuation={t => t * t}
+          attenuation={(t) => t * t}
         />
       )}
 

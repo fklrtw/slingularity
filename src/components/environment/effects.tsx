@@ -1,5 +1,4 @@
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
-import React from 'react';
 import { useGameStore } from '../../store';
 import { EFFECTS_BLOOM } from './effects.config';
 
@@ -10,8 +9,8 @@ import { EFFECTS_BLOOM } from './effects.config';
  * Bloom is gated by the shader quality setting.
  */
 export function Effects() {
-  const shaderQuality = useGameStore(s => s.settings.shaders);
-  const postProcessingEnabled = useGameStore(s => s.settings.postProcessing);
+  const shaderQuality = useGameStore((s) => s.settings.shaders);
+  const postProcessingEnabled = useGameStore((s) => s.settings.postProcessing);
   const isEnabled = shaderQuality !== 'off' && postProcessingEnabled;
 
   return (

@@ -1,5 +1,5 @@
-import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
 
 // Vite configuration for React
 export default defineConfig({
@@ -14,17 +14,14 @@ export default defineConfig({
             if (id.includes('@strudel')) {
               return 'audio-engine';
             }
-            if (id.includes('three') || id.includes('@react-three')) {
+            if (
+              id.includes('three') ||
+              id.includes('@react-three') ||
+              id.includes('postprocessing')
+            ) {
               return 'three-vendor';
             }
             return 'vendor';
-          }
-          if (
-            id.includes('hooks/use-audio-effects')
-            || id.includes('hooks/use-procedural-music')
-            || id.includes('audio.config.ts')
-          ) {
-            return 'audio-logic';
           }
         },
       },
@@ -69,13 +66,28 @@ export default defineConfig({
       }
 
       const r3fIntrinsics = [
-        'mesh', 'group', 'pointLight', 'meshStandardMaterial', 'meshBasicMaterial',
-        'sphereGeometry', 'torusGeometry', 'lineSegments', 'primitive', 'ambientLight',
-        'directionalLight', 'spotLight', 'perspectiveCamera', 'orthographicCamera',
-        'points', 'bufferGeometry', 'bufferAttribute', 'float32Array', 'torusGeometry',
+        'mesh',
+        'group',
+        'pointLight',
+        'meshStandardMaterial',
+        'meshBasicMaterial',
+        'sphereGeometry',
+        'torusGeometry',
+        'lineSegments',
+        'primitive',
+        'ambientLight',
+        'directionalLight',
+        'spotLight',
+        'perspectiveCamera',
+        'orthographicCamera',
+        'points',
+        'bufferGeometry',
+        'bufferAttribute',
+        'float32Array',
+        'torusGeometry',
         'sphereGeometry',
       ];
-      if (r3fIntrinsics.some(tag => log.includes(`<${tag}>`) || log.includes(`<${tag} />`))) {
+      if (r3fIntrinsics.some((tag) => log.includes(`<${tag}>`) || log.includes(`<${tag} />`))) {
         return false;
       }
     },

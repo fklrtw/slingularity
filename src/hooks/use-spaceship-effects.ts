@@ -1,40 +1,54 @@
 import { useFrame } from '@react-three/fiber';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Quaternion, type Group, type Mesh, MeshStandardMaterial, ShaderMaterial, type Object3D, Vector3 } from 'three';
+import {
+  type Group,
+  type Mesh,
+  MeshStandardMaterial,
+  type Object3D,
+  Quaternion,
+  ShaderMaterial,
+  Vector3,
+} from 'three';
+import { APP_SUN_POS } from '../app.config';
 import { GAME_OVER_SCREEN_TRANSITION_DIE_DELAY } from '../components/ui/game-over-screen.config';
-import { SHOCKWAVE_MAX_SCALE, SHOCKWAVE_EXPANSION_SPEED } from '../entities/shockwave.config';
+import { calculateAnnihilationConeParameters } from '../entities/shockwave';
+import {
+  SHOCKWAVE_CONE_EDGE_SOFTNESS,
+  SHOCKWAVE_EXPANSION_SPEED,
+  SHOCKWAVE_MAX_SCALE,
+  SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
+} from '../entities/shockwave.config';
 import type { SystemRefData } from '../entities/solar-system';
 import { SOLAR_SYSTEM_DT_MAX } from '../entities/solar-system.config';
 import {
-  SPACESHIP_SPEED_MULTIPLIER,
   SPACESHIP_BOOST_EFFECT_DURATION,
   SPACESHIP_BOOST_EMISSIVE_MULT,
   SPACESHIP_BOOST_SCALE_MULT,
   SPACESHIP_EMISSIVE_INTENSITY,
   SPACESHIP_ORIENTATION_THRESHOLD,
-  SPACESHIP_ORBIT_ROTATION_SMOOTHING,
-  SPACESHIP_STEER_ROTATION_SPEED,
+  SPACESHIP_SPEED_MULTIPLIER,
+  SPACESHIP_STEER_ROTATION_RATE,
 } from '../entities/spaceship.config';
 import { useGameStore } from '../store';
-import { APP_SUN_POS } from '../app.config';
 
 /**
  * Properties for the useSpaceshipEffects hook.
  */
 export interface UseSpaceshipEffectsProps {
-  posRef: React.RefObject<Vector3>
-  velRef: React.RefObject<Vector3>
-  systemRef: React.RefObject<SystemRefData>
-  spaceshipRef: React.RefObject<Mesh | null>
-  currentOrbitRadiusRef: React.RefObject<number | null>
-  triggerBoostRef: React.RefObject<boolean>
-  resetCounter: number
+  posRef: React.RefObject<Vector3>;
+  prevPosRef?: React.RefObject<Vector3>;
+  velRef: React.RefObject<Vector3>;
+  systemRef: React.RefObject<SystemRefData>;
+  spaceshipRef: React.RefObject<Mesh | null>;
+  currentOrbitRadiusRef: React.RefObject<number | null>;
+  triggerBoostRef: React.RefObject<boolean>;
+  resetCounter: number;
 }
 
 interface CachedMaterialItem {
-  material: ShaderMaterial | MeshStandardMaterial
-  isShader: boolean
+  material: ShaderMaterial | MeshStandardMaterial;
+  isShader: boolean;
 }
 
 // --- Scratchpad Vectors (to avoid GC allocations in hot paths) ---
@@ -52,6 +66,7 @@ const upVec = new Vector3(0, 1, 0);
  */
 export function useSpaceshipEffects({
   posRef,
+  prevPosRef,
   velRef,
   systemRef,
   spaceshipRef,
@@ -60,6 +75,8 @@ export function useSpaceshipEffects({
   resetCounter,
 }: UseSpaceshipEffectsProps) {
   const shockwaveRef = useRef<Mesh>(null);
+  const shockwaveElapsedRef = useRef(0);
+  const shockwaveInitializedRef = useRef(false);
   const spaceshipMeshRef = useRef<Mesh | null>(null);
   const trailRef = useRef<Group>(null);
   const boostTimerRef = useRef(0);
@@ -69,12 +86,12 @@ export function useSpaceshipEffects({
 
   const [laserPoints, setLaserPoints] = useState<[Vector3, Vector3] | null>(null);
 
-  const gameStarted = useGameStore(s => s.gameStarted);
-  const isDying = useGameStore(s => s.isDying);
-  const isFinishing = useGameStore(s => s.isFinishing);
-  const gameOver = useGameStore(s => s.gameOver);
-  const levelFinished = useGameStore(s => s.levelFinished);
-  const laserEvent = useGameStore(s => s.laserEvent);
+  const gameStarted = useGameStore((s) => s.gameStarted);
+  const isDying = useGameStore((s) => s.isDying);
+  const isSpaceshipAnnihilated = useGameStore((s) => s.isSpaceshipAnnihilated);
+  const isFinishing = useGameStore((s) => s.isFinishing);
+  const levelFinished = useGameStore((s) => s.levelFinished);
+  const laserEvent = useGameStore((s) => s.laserEvent);
 
   const lastLaserEventRef = useRef(laserEvent);
   const prevGameStartedRef = useRef(gameStarted);
@@ -101,6 +118,7 @@ export function useSpaceshipEffects({
   }, [laserEvent, systemRef, spaceshipRef]);
 
   // ensure trail is on the correct layer for rendering
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally re-apply layer on level reset
   useEffect(() => {
     if (trailRef.current) {
       trailRef.current.traverse((obj: Object3D) => {
@@ -112,16 +130,34 @@ export function useSpaceshipEffects({
   }, [resetCounter]);
 
   // reset shockwave visuals
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reset shockwave when level finishes
   useEffect(() => {
-    if (!gameOver && !isDying && shockwaveRef.current) {
-      shockwaveRef.current.visible = false;
-      const mat = shockwaveRef.current.material as MeshStandardMaterial;
-      if (mat && mat.opacity !== undefined) {
-        mat.opacity = 1.0;
+    if (!isSpaceshipAnnihilated && !isDying && shockwaveRef.current) {
+      shockwaveElapsedRef.current = 0;
+      shockwaveInitializedRef.current = false;
+      const shockwaveMesh = shockwaveRef.current;
+      shockwaveMesh.visible = false;
+      if (shockwaveMesh.material instanceof ShaderMaterial) {
+        shockwaveMesh.material.uniforms.uProgress.value = 0;
+        if (shockwaveMesh.material.uniforms.uInnerProgress) {
+          shockwaveMesh.material.uniforms.uInnerProgress.value = 0;
+        }
+        shockwaveMesh.material.uniforms.uOpacity.value = 1.0;
+        if (shockwaveMesh.material.uniforms.uConeHalfAngle) {
+          shockwaveMesh.material.uniforms.uConeHalfAngle.value = Math.PI;
+        }
+      } else {
+        const material = shockwaveMesh.material as MeshStandardMaterial;
+        if (material && material.opacity !== undefined) {
+          material.opacity = 1.0;
+        }
       }
-      shockwaveRef.current.scale.set(1, 1, 1);
+      shockwaveMesh.scale.set(1, 1, 1);
+      if (shockwaveMesh.rotation) {
+        shockwaveMesh.rotation.z = 0;
+      }
     }
-  }, [gameOver, levelFinished, isDying]);
+  }, [isSpaceshipAnnihilated, levelFinished, isDying]);
 
   useFrame((state, delta) => {
     if (!systemRef.current || systemRef.current.counter !== resetCounter) {
@@ -130,7 +166,11 @@ export function useSpaceshipEffects({
 
     // pause visual effects if menu is open
     const gameStoreState = useGameStore.getState();
-    if (gameStoreState.settingsMenuOpen || gameStoreState.privacyMenuOpen || gameStoreState.creditsMenuOpen) {
+    if (
+      gameStoreState.settingsMenuOpen ||
+      gameStoreState.privacyMenuOpen ||
+      gameStoreState.creditsMenuOpen
+    ) {
       return;
     }
 
@@ -140,21 +180,121 @@ export function useSpaceshipEffects({
     const currentVel = velRef.current;
     const planets = systemRef.current.planets;
 
-    // handle death sequence visuals
-    if ((isDying || gameOver) && shockwaveRef.current) {
+    // handle death sequence visuals only when the Spaceship itself is dying or Annihilated
+    if ((isDying || isSpaceshipAnnihilated) && shockwaveRef.current) {
       const actualDelta = Math.min(delta, SOLAR_SYSTEM_DT_MAX);
-      const dt = actualDelta * SPACESHIP_SPEED_MULTIPLIER;
-      const sw = shockwaveRef.current;
+      const shockwaveMesh = shockwaveRef.current;
 
-      if (!sw.visible) {
-        sw.position.copy(currentPos);
-        sw.visible = true;
+      const justInitialized = !shockwaveInitializedRef.current;
+      if (justInitialized) {
+        shockwaveInitializedRef.current = true;
+        shockwaveElapsedRef.current = 0;
+        shockwaveMesh.position.copy(currentPos);
+        shockwaveMesh.visible = true;
+
+        const spaceshipSpeed = currentVel.length();
+        const headingAngle = spaceshipSpeed > 1e-4 ? Math.atan2(currentVel.y, currentVel.x) : 0;
+        const coneParameters = calculateAnnihilationConeParameters(spaceshipSpeed);
+        const coneReach = SHOCKWAVE_MAX_SCALE * coneParameters.coneLengthMultiplier;
+
+        if (shockwaveMesh.rotation) {
+          shockwaveMesh.rotation.z = headingAngle;
+        }
+
+        if (shockwaveMesh.material instanceof ShaderMaterial) {
+          const seed =
+            (currentPos.x * 0.13 + currentPos.y * 0.29 + performance.now() * 0.001) % 1000;
+          shockwaveMesh.scale.set(coneReach, coneReach, 1);
+          shockwaveMesh.material.uniforms.uProgress.value = 0;
+          if (shockwaveMesh.material.uniforms.uInnerProgress) {
+            shockwaveMesh.material.uniforms.uInnerProgress.value = 0;
+          }
+          shockwaveMesh.material.uniforms.uOpacity.value = 0.0;
+          if (shockwaveMesh.material.uniforms.uConeHalfAngle) {
+            shockwaveMesh.material.uniforms.uConeHalfAngle.value = coneParameters.coneHalfAngle;
+          }
+          if (shockwaveMesh.material.uniforms.uConeSoftness) {
+            shockwaveMesh.material.uniforms.uConeSoftness.value = SHOCKWAVE_CONE_EDGE_SOFTNESS;
+          }
+          if (shockwaveMesh.material.uniforms.uSeed) {
+            shockwaveMesh.material.uniforms.uSeed.value = seed;
+          }
+        }
+
+        // emit forward-spraying hull chunks and thruster sparks into shared debris pools
+        systemRef.current.emitAnnihilationDebris?.(
+          currentPos.x,
+          currentPos.y,
+          currentPos.z,
+          currentVel.x,
+          currentVel.y,
+          SHOCKWAVE_MAX_SCALE * 0.5,
+          coneParameters.coneHalfAngle,
+          '#ff4444',
+          '#00ffff',
+          'spaceship',
+        );
       }
-      sw.scale.addScaledVector(_v1.set(1, 1, 1), dt * SHOCKWAVE_MAX_SCALE * SHOCKWAVE_EXPANSION_SPEED);
-      const mat = sw.material as MeshStandardMaterial;
-      if (mat && mat.opacity !== undefined) {
-        mat.opacity = Math.max(0, mat.opacity - actualDelta / GAME_OVER_SCREEN_TRANSITION_DIE_DELAY);
+
+      if (shockwaveMesh.material instanceof ShaderMaterial) {
+        // skip updates once the anchored cone shockwave has fully faded out
+        if (shockwaveMesh.visible) {
+          shockwaveElapsedRef.current += actualDelta;
+          const expansionProgress = Math.min(
+            1.0,
+            shockwaveElapsedRef.current / SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
+          );
+          const fadeOutStart = SHOCKWAVE_SPACESHIP_EXPANSION_DURATION * 0.5;
+          const fadeOutDuration = Math.max(
+            0.05,
+            GAME_OVER_SCREEN_TRANSITION_DIE_DELAY - fadeOutStart,
+          );
+          const fadeOutProgress = Math.min(
+            1.0,
+            Math.max(0.0, (shockwaveElapsedRef.current - fadeOutStart) / fadeOutDuration),
+          );
+          const fadeInAlpha = Math.min(1.0, expansionProgress * 2.5);
+          const innerProgress = 1.0 - (1.0 - fadeOutProgress) ** 2;
+          const overallFadeProgress = Math.min(
+            1.0,
+            shockwaveElapsedRef.current / GAME_OVER_SCREEN_TRANSITION_DIE_DELAY,
+          );
+
+          shockwaveMesh.material.uniforms.uProgress.value = expansionProgress;
+          if (shockwaveMesh.material.uniforms.uInnerProgress) {
+            shockwaveMesh.material.uniforms.uInnerProgress.value = innerProgress;
+          }
+          shockwaveMesh.material.uniforms.uOpacity.value =
+            fadeInAlpha * Math.max(0, 1.0 - fadeOutProgress);
+          if (overallFadeProgress >= 1.0) {
+            shockwaveMesh.material.uniforms.uOpacity.value = 0;
+            if (shockwaveMesh.material.uniforms.uInnerProgress) {
+              shockwaveMesh.material.uniforms.uInnerProgress.value = 1.0;
+            }
+            shockwaveMesh.visible = false;
+          }
+        }
+      } else {
+        const dt = actualDelta * SPACESHIP_SPEED_MULTIPLIER;
+        const material = shockwaveMesh.material as MeshStandardMaterial;
+        const isAlreadyFaded =
+          !justInitialized && material && material.opacity !== undefined && material.opacity <= 0;
+        if (isAlreadyFaded) {
+          shockwaveMesh.visible = false;
+        } else {
+          shockwaveMesh.scale.addScaledVector(
+            _v1.set(1, 1, 1),
+            dt * SHOCKWAVE_MAX_SCALE * SHOCKWAVE_EXPANSION_SPEED,
+          );
+          if (material && material.opacity !== undefined) {
+            material.opacity = Math.max(
+              0,
+              material.opacity - actualDelta / GAME_OVER_SCREEN_TRANSITION_DIE_DELAY,
+            );
+          }
+        }
       }
+
       if (spaceshipRef.current) {
         spaceshipRef.current.visible = false;
       }
@@ -169,27 +309,45 @@ export function useSpaceshipEffects({
       }
     }
 
-    // handle presentation effects during active gameplay
-    if (!((levelFinished && !isFinishing) || (gameOver && !isDying) || !gameStarted || isDying)) {
+    // handle presentation effects during active gameplay and surviving game over observation mode
+    if (
+      !(
+        (levelFinished && !isFinishing) ||
+        (isSpaceshipAnnihilated && !isDying) ||
+        !gameStarted ||
+        isDying
+      )
+    ) {
       if (triggerBoostRef.current) {
         boostTimerRef.current = SPACESHIP_BOOST_EFFECT_DURATION;
         triggerBoostRef.current = false;
       }
 
       if (spaceshipRef.current) {
-        // sync physical position to the 3d model
-        spaceshipRef.current.position.copy(currentPos);
+        // interpolate between previous and current fixed physics ticks for smooth rendering at any refresh rate
+        if (prevPosRef?.current && systemRef.current.isFixedTimestepDriven && gameStarted) {
+          spaceshipRef.current.position.lerpVectors(
+            prevPosRef.current,
+            currentPos,
+            systemRef.current.physicsAlpha ?? 1,
+          );
+        } else {
+          spaceshipRef.current.position.copy(currentPos);
+        }
 
-        // update orientation based on velocity direction
-        if (currentVel.lengthSq() > SPACESHIP_ORIENTATION_THRESHOLD) {
-          if (orbitingPlanetIndex !== null && planets[orbitingPlanetIndex]) {
-            // point forward relative to orbiting body motion
-            _vDir.copy(currentVel).sub(planets[orbitingPlanetIndex].velocity).normalize();
-          } else {
-            _vDir.copy(currentVel).normalize();
-          }
+        // update orientation along true world velocity (planet-relative + planet velocity when orbiting)
+        const activeOrbitPlanet =
+          orbitingPlanetIndex !== null ? planets[orbitingPlanetIndex] : undefined;
+        if (activeOrbitPlanet) {
+          _vDir.copy(currentVel).add(activeOrbitPlanet.velocity);
+        } else {
+          _vDir.copy(currentVel);
+        }
+        if (_vDir.lengthSq() > SPACESHIP_ORIENTATION_THRESHOLD) {
+          _vDir.normalize();
           tempQuat.setFromUnitVectors(upVec, _vDir);
-          const rotationSmoothing = orbitingPlanetIndex !== null ? SPACESHIP_ORBIT_ROTATION_SMOOTHING : SPACESHIP_STEER_ROTATION_SPEED;
+          const clampedDelta = Math.min(delta, SOLAR_SYSTEM_DT_MAX);
+          const rotationSmoothing = 1 - Math.exp(-SPACESHIP_STEER_ROTATION_RATE * clampedDelta);
           spaceshipRef.current.quaternion.slerp(tempQuat, rotationSmoothing);
         }
 
@@ -211,7 +369,10 @@ export function useSpaceshipEffects({
             if (p) {
               const bandDist = p.atmosphereRadius;
               const crashDist = p.crashRadius;
-              const depthFactor = Math.max(0, Math.min(1, (bandDist - currentOrbitRadiusRef.current) / (bandDist - crashDist)));
+              const depthFactor = Math.max(
+                0,
+                Math.min(1, (bandDist - currentOrbitRadiusRef.current) / (bandDist - crashDist)),
+              );
               warmingGlow = depthFactor * 2.0;
             }
           }

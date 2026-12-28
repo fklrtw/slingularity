@@ -22,6 +22,18 @@ export const PLANETS_ATMOSPHERE_GLOW_ANGLE = 160.0;
  */
 export const PLANETS_ATMOSPHERE_GLOW_INTENSITY = 1.8;
 
+/**
+ * Glow intensity multiplier applied to the orbited planet Atmosphere during an overspeed warning
+ * Unit: multiplier. Constraints: must be positive.
+ */
+export const PLANETS_ATMOSPHERE_OVERSPEED_GLOW_MULTIPLIER = 1.5;
+
+/**
+ * Glow intensity multiplier applied to the orbited planet Atmosphere during the Easy release-timing aid
+ * Unit: multiplier. Constraints: must be positive.
+ */
+export const PLANETS_ATMOSPHERE_RELEASE_HINT_GLOW_MULTIPLIER = 1.5;
+
 // --- Rings Generation ---
 /**
  * Range for the number of rings generated per planet
@@ -46,13 +58,49 @@ export const PLANETS_RING_BASE_OPACITY = 0.6;
  * Base opacity for the planetary orbit paths
  * Unit: opacity. Constraints: range [0, 1].
  */
-export const PLANETS_ORBIT_LINE_OPACITY = 0.75;
+export const PLANETS_ORBIT_LINE_OPACITY = 0.25;
 
 /**
  * Width of the planetary orbit paths
  * Unit: game units. Constraints: must be positive.
  */
 export const PLANETS_ORBIT_LINE_WIDTH = 1.5;
+
+/**
+ * Number of line segments used to approximate each elliptical orbit path
+ * Unit: count. Constraints: must be a positive integer.
+ */
+export const PLANETS_ORBIT_LINE_SEGMENTS = 128;
+
+/**
+ * Dash length for the merged dashed orbit lines material
+ * Unit: game units. Constraints: must be positive.
+ */
+export const PLANETS_ORBIT_LINE_DASH_SIZE = 0.75;
+
+/**
+ * Gap length for the merged dashed orbit lines material
+ * Unit: game units. Constraints: must be positive.
+ */
+export const PLANETS_ORBIT_LINE_GAP_SIZE = 1.75;
+
+/**
+ * Fraction of an interstellar Comet hyperbolic trajectory faded smoothly at each open end
+ * Unit: ratio. Constraints: range (0, 0.5].
+ */
+export const PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO = 0.2;
+
+/**
+ * Duration for an Annihilated planet or Comet orbit line to fade out smoothly
+ * Unit: seconds. Constraints: must be positive.
+ */
+export const PLANETS_ORBIT_LINE_FADE_DURATION_SECONDS = 1.5;
+
+/**
+ * Duration for an interstellar Comet trajectory line to fade in on pass start and fade out on dormancy
+ * Unit: seconds. Constraints: must be positive.
+ */
+export const PLANETS_ORBIT_LINE_INTERSTELLAR_FADE_DURATION_SECONDS = 1.5;
 
 /**
  * Configuration for the cel-shaded planet surface shader
@@ -173,6 +221,12 @@ export const PLANETS_RING_OUTER_RADIUS_FACTOR = 2.0;
  * Multiplier for relative velocity reduction while in orbit. Causes atmospheric drag.
  */
 export const PLANETS_ATMOSPHERIC_DRAG_FACTOR = 50;
+
+/**
+ * Reference depth used to normalize quadratic atmospheric drag across Atmosphere sizes
+ * Unit: game units. Constraints: must be positive.
+ */
+export const PLANETS_ATMOSPHERIC_DRAG_REFERENCE_DEPTH = 20.0;
 
 /**
  * Velocity-radius coupling factor

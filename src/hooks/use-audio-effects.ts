@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react';
-import { AUDIO_CONFIG } from '../audio.config';
-import { useGameStore } from '../store';
 import { useFrame } from '@react-three/fiber';
 import type React from 'react';
+import { useEffect, useRef } from 'react';
 import type { Mesh } from 'three';
-import type { SystemRefData } from '../entities/solar-system';
+import { AUDIO_CONFIG } from '../audio.config';
 import { DIFFICULTY_SCORING_SCORE_CRITICAL_THRESHOLD } from '../difficulty.config';
+import type { SystemRefData } from '../entities/solar-system';
+import { useGameStore } from '../store';
 
 /**
  * Procedural Sound Effects Engine using native Web Audio API
@@ -19,7 +19,7 @@ export class SFXEngine {
   private ctx: AudioContext | null = null;
   private dragGain: GainNode | null = null;
   private dragSource: AudioBufferSourceNode | null = null;
-  private listeners: ((event: { type: string, label: string }) => void)[] = [];
+  private listeners: ((event: { type: string; label: string }) => void)[] = [];
   private masterGain: GainNode | null = null;
   private mixer: GainNode | null = null;
   private musicGain: GainNode | null = null;
@@ -32,10 +32,10 @@ export class SFXEngine {
    * @param cb - Callback function for SFX events.
    * @returns Cleanup function.
    */
-  addSfxListener(cb: (event: { type: string, label: string }) => void) {
+  addSfxListener(cb: (event: { type: string; label: string }) => void) {
     this.listeners.push(cb);
     return () => {
-      this.listeners = this.listeners.filter(l => l !== cb);
+      this.listeners = this.listeners.filter((l) => l !== cb);
     };
   }
 
@@ -67,11 +67,18 @@ export class SFXEngine {
    * Initializes the AudioContext and sets up the routing graph.
    */
   init() {
-    if (typeof window === 'undefined' || (!window.AudioContext && !(window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)) {
+    if (
+      typeof window === 'undefined' ||
+      (!window.AudioContext &&
+        !(window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)
+    ) {
       return;
     }
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+      this.ctx = new (
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      )();
 
       this.analyzer = this.ctx.createAnalyser();
       this.analyzer.fftSize = 2048;
@@ -95,7 +102,9 @@ export class SFXEngine {
    * @param label - Descriptive label for visuals.
    */
   private notify(type: string, label: string) {
-    this.listeners.forEach(l => l({ type, label }));
+    this.listeners.forEach((l) => {
+      l({ type, label });
+    });
   }
 
   /**
@@ -108,8 +117,18 @@ export class SFXEngine {
     }
     const t = this.ctx.currentTime;
 
-    this.playNoiseExplosion(0.05, AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_NOISE, 4000, 'bandpass');
-    this.playNoiseExplosion(0.4, AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_NOISE * 0.5, 1500, 'lowpass');
+    this.playNoiseExplosion(
+      0.05,
+      AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_NOISE,
+      4000,
+      'bandpass',
+    );
+    this.playNoiseExplosion(
+      0.4,
+      AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_NOISE * 0.5,
+      1500,
+      'lowpass',
+    );
 
     [1.5, 1.6, 1.7].forEach((detune) => {
       const osc = this.ctx!.createOscillator();
@@ -119,7 +138,10 @@ export class SFXEngine {
       osc.frequency.exponentialRampToValueAtTime(100, t + 0.3);
 
       gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_SWEEP, t + 0.01);
+      gain.gain.linearRampToValueAtTime(
+        AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_SWEEP,
+        t + 0.01,
+      );
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
 
       osc.connect(gain);
@@ -137,7 +159,10 @@ export class SFXEngine {
     sub.frequency.exponentialRampToValueAtTime(50, t + 0.2);
 
     subGain.gain.setValueAtTime(0, t);
-    subGain.gain.linearRampToValueAtTime(AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_SWEEP * 2, t + 0.02);
+    subGain.gain.linearRampToValueAtTime(
+      AUDIO_CONFIG.SFX.VOLUMES.COMET_ANNIHILATION_SWEEP * 2,
+      t + 0.02,
+    );
     subGain.gain.exponentialRampToValueAtTime(0.01, t + 0.3);
 
     sub.connect(subGain);
@@ -280,7 +305,7 @@ export class SFXEngine {
     osc.connect(gain);
     if (this.masterGain) {
       gain.connect(this.masterGain);
-    };
+    }
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(1500, t);
@@ -331,7 +356,12 @@ export class SFXEngine {
    * @param freq - Filter frequency.
    * @param type - Filter type.
    */
-  private playNoiseExplosion(duration: number, volume: number, freq: number, type: BiquadFilterType = 'lowpass') {
+  private playNoiseExplosion(
+    duration: number,
+    volume: number,
+    freq: number,
+    type: BiquadFilterType = 'lowpass',
+  ) {
     if (!this.ctx) {
       return;
     }
@@ -369,8 +399,18 @@ export class SFXEngine {
     }
     const t = this.ctx.currentTime;
 
-    this.playNoiseExplosion(0.1, AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_NOISE * 1.5, 2500, 'bandpass');
-    this.playNoiseExplosion(1.2, AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_NOISE, 800, 'lowpass');
+    this.playNoiseExplosion(
+      0.1,
+      AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_NOISE * 1.5,
+      2500,
+      'bandpass',
+    );
+    this.playNoiseExplosion(
+      1.2,
+      AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_NOISE,
+      800,
+      'lowpass',
+    );
 
     [1, 1.05, 1.1].forEach((detune) => {
       const osc = this.ctx!.createOscillator();
@@ -380,7 +420,10 @@ export class SFXEngine {
       osc.frequency.exponentialRampToValueAtTime(20, t + 0.8);
 
       gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_CLUSTER, t + 0.01);
+      gain.gain.linearRampToValueAtTime(
+        AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_CLUSTER,
+        t + 0.01,
+      );
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
 
       osc.connect(gain);
@@ -398,7 +441,10 @@ export class SFXEngine {
     sub.frequency.exponentialRampToValueAtTime(10, t + 0.6);
 
     subGain.gain.setValueAtTime(0, t);
-    subGain.gain.linearRampToValueAtTime(AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_SUB * 1.5, t + 0.05);
+    subGain.gain.linearRampToValueAtTime(
+      AUDIO_CONFIG.SFX.VOLUMES.PLANET_ANNIHILATION_SUB * 1.5,
+      t + 0.05,
+    );
     subGain.gain.exponentialRampToValueAtTime(0.01, t + 0.7);
 
     sub.connect(subGain);
@@ -431,7 +477,7 @@ export class SFXEngine {
     osc.connect(gain);
     if (this.masterGain) {
       gain.connect(this.masterGain);
-    };
+    }
     osc.start(t);
     osc.stop(t + 0.6);
   }
@@ -456,7 +502,7 @@ export class SFXEngine {
     osc.connect(gain);
     if (this.masterGain) {
       gain.connect(this.masterGain);
-    };
+    }
     osc.start(t);
     osc.stop(t + 0.6);
   }
@@ -522,7 +568,11 @@ export class SFXEngine {
     const t = this.ctx.currentTime;
 
     const searDuration = 0.3;
-    const searBuffer = this.ctx.createBuffer(1, this.ctx.sampleRate * searDuration, this.ctx.sampleRate);
+    const searBuffer = this.ctx.createBuffer(
+      1,
+      this.ctx.sampleRate * searDuration,
+      this.ctx.sampleRate,
+    );
     const searData = searBuffer.getChannelData(0);
     for (let i = 0; i < searData.length; i++) {
       searData[i] = Math.random() * 2 - 1;
@@ -535,7 +585,10 @@ export class SFXEngine {
     searFilter.frequency.exponentialRampToValueAtTime(8000, t + searDuration);
     const searGain = this.ctx.createGain();
     searGain.gain.setValueAtTime(0.001, t);
-    searGain.gain.linearRampToValueAtTime(AUDIO_CONFIG.SFX.VOLUMES.SUN_GULP_SEAR, t + searDuration * 0.8);
+    searGain.gain.linearRampToValueAtTime(
+      AUDIO_CONFIG.SFX.VOLUMES.SUN_GULP_SEAR,
+      t + searDuration * 0.8,
+    );
     searGain.gain.exponentialRampToValueAtTime(0.001, t + searDuration);
     searSource.connect(searFilter);
     searFilter.connect(searGain);
@@ -659,6 +712,7 @@ export class SFXEngine {
       return;
     }
     if (isDragging && !this.dragSource) {
+      this.notify('drag', 'DRAG');
       const bufferSize = this.ctx.sampleRate * 2;
       const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
       const data = buffer.getChannelData(0);
@@ -686,7 +740,9 @@ export class SFXEngine {
     }
 
     if (this.dragGain) {
-      const targetGain = isDragging ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.DRAG_MAX, intensity * AUDIO_CONFIG.SFX.VOLUMES.DRAG_MAX) : 0.001;
+      const targetGain = isDragging
+        ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.DRAG_MAX, intensity * AUDIO_CONFIG.SFX.VOLUMES.DRAG_MAX)
+        : 0.001;
       this.dragGain.gain.linearRampToValueAtTime(targetGain, this.ctx.currentTime + 0.1);
     }
 
@@ -715,6 +771,7 @@ export class SFXEngine {
       return;
     }
     if (isActive && !this.cometSource) {
+      this.notify('comet', 'COMET PROX');
       const bufferSize = this.ctx.sampleRate * 2;
       const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
       const data = buffer.getChannelData(0);
@@ -742,9 +799,12 @@ export class SFXEngine {
     }
 
     if (this.cometGain && this.cometFilter) {
-      const rawIntensity = AUDIO_CONFIG.SFX.VOLUMES.COMET_PROXIMITY_FACTOR / (distance * distance + 1);
+      const rawIntensity =
+        AUDIO_CONFIG.SFX.VOLUMES.COMET_PROXIMITY_FACTOR / (distance * distance + 1);
 
-      const targetGain = isActive ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.COMET_PROXIMITY_MAX, rawIntensity) : 0.001;
+      const targetGain = isActive
+        ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.COMET_PROXIMITY_MAX, rawIntensity)
+        : 0.001;
       this.cometGain.gain.linearRampToValueAtTime(targetGain, this.ctx.currentTime + 0.1);
 
       const targetFreq = isActive ? Math.min(3000, 400 + rawIntensity * 3000) : 400;
@@ -777,6 +837,7 @@ export class SFXEngine {
       return;
     }
     if (isActive && !this.sunSource) {
+      this.notify('sun', 'SUN PROX');
       const bufferSize = this.ctx.sampleRate * 2;
       const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
       const data = buffer.getChannelData(0);
@@ -803,8 +864,11 @@ export class SFXEngine {
     }
 
     if (this.sunGain && this.sunFilter) {
-      const rawIntensity = AUDIO_CONFIG.SFX.VOLUMES.SUN_PROXIMITY_FACTOR / (distance * distance + 1);
-      const targetGain = isActive ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.SUN_PROXIMITY_MAX * 0.5, rawIntensity * 0.2) : 0.001;
+      const rawIntensity =
+        AUDIO_CONFIG.SFX.VOLUMES.SUN_PROXIMITY_FACTOR / (distance * distance + 1);
+      const targetGain = isActive
+        ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.SUN_PROXIMITY_MAX * 0.5, rawIntensity * 0.2)
+        : 0.001;
       this.sunGain.gain.linearRampToValueAtTime(targetGain, this.ctx.currentTime + 0.1);
 
       const targetFreq = isActive ? Math.min(500, 60 + rawIntensity * 200) : 60;
@@ -838,18 +902,18 @@ setSfxEngine(sfx);
  */
 export function useAudioEffects(
   systemRef: React.RefObject<SystemRefData>,
-  spaceshipRef: React.RefObject<Mesh | null>
+  spaceshipRef: React.RefObject<Mesh | null>,
 ) {
-  const sfxEnabled = useGameStore(s => s.settings.sfxEnabled);
-  const sfxVolume = useGameStore(s => s.settings.sfxVolume);
-  const gameStarted = useGameStore(s => s.gameStarted);
-  const laserEvent = useGameStore(s => s.laserEvent);
-  const lastAnnihilatedIndex = useGameStore(s => s.lastAnnihilatedIndex);
-  const isStarting = useGameStore(s => s.isStarting);
-  const isFinishing = useGameStore(s => s.isFinishing);
-  const isDying = useGameStore(s => s.isDying);
-  const gameOver = useGameStore(s => s.gameOver);
-  const gameOverReason = useGameStore(s => s.gameOverReason);
+  const sfxEnabled = useGameStore((s) => s.settings.sfxEnabled);
+  const sfxVolume = useGameStore((s) => s.settings.sfxVolume);
+  const gameStarted = useGameStore((s) => s.gameStarted);
+  const laserEvent = useGameStore((s) => s.laserEvent);
+  const lastAnnihilatedIndex = useGameStore((s) => s.lastAnnihilatedIndex);
+  const isStarting = useGameStore((s) => s.isStarting);
+  const isFinishing = useGameStore((s) => s.isFinishing);
+  const isDying = useGameStore((s) => s.isDying);
+  const gameOver = useGameStore((s) => s.gameOver);
+  const gameOverReason = useGameStore((s) => s.gameOverReason);
 
   const prevLaserEventRef = useRef(laserEvent);
   const prevAnnihilatedRef = useRef(lastAnnihilatedIndex);
@@ -914,7 +978,18 @@ export function useAudioEffects(
     prevGameOverRef.current = gameOver;
     prevIsStartingRef.current = isStarting;
     prevIsFinishingRef.current = isFinishing;
-  }, [laserEvent, lastAnnihilatedIndex, isDying, gameOver, gameOverReason, gameStarted, sfxEnabled, systemRef, isStarting, isFinishing]);
+  }, [
+    laserEvent,
+    lastAnnihilatedIndex,
+    isDying,
+    gameOver,
+    gameOverReason,
+    gameStarted,
+    sfxEnabled,
+    systemRef,
+    isStarting,
+    isFinishing,
+  ]);
 
   // check for low-energy warnings non-reactively to prevent root-level re-renders
   useEffect(() => {
@@ -926,7 +1001,12 @@ export function useAudioEffects(
         return;
       }
       const scoreVal = state.score.toNumber();
-      if (scoreVal < DIFFICULTY_SCORING_SCORE_CRITICAL_THRESHOLD && !state.isDying && !state.gameOver && !state.isFinishing) {
+      if (
+        scoreVal < DIFFICULTY_SCORING_SCORE_CRITICAL_THRESHOLD &&
+        !state.isDying &&
+        !state.gameOver &&
+        !state.isFinishing
+      ) {
         const threshold = Math.floor(scoreVal / 100) * 100;
         if (lastWarningScoreRef.current === null || threshold < lastWarningScoreRef.current) {
           sfx.playLowEnergyWarning();
@@ -938,6 +1018,9 @@ export function useAudioEffects(
     });
     return unsub;
   }, []);
+
+  // throttle planet/Comet proximity scanning to ~30 Hz
+  const audioProximityFrameCountRef = useRef(0);
 
   useFrame(() => {
     const state = useGameStore.getState();
@@ -955,10 +1038,22 @@ export function useAudioEffects(
       sfx.setVolume(sfxVolume);
     }
 
-    if (!gameStarted || !sfxEnabled || state.gameOver || state.levelFinished || state.isFinishing || state.isDying) {
+    if (
+      !gameStarted ||
+      !sfxEnabled ||
+      state.gameOver ||
+      state.levelFinished ||
+      state.isFinishing ||
+      state.isDying
+    ) {
       sfx.updateAtmosphericDrag(false);
       sfx.updateSunProximity(false, 1000);
       sfx.updateCometProximity(false, 1000);
+      return;
+    }
+
+    audioProximityFrameCountRef.current++;
+    if (audioProximityFrameCountRef.current % 2 !== 0) {
       return;
     }
 
@@ -974,23 +1069,30 @@ export function useAudioEffects(
     sfx.updateSunProximity(true, distToSun);
 
     let hasComet = false;
-    let closestCometDist = 1000;
+    let closestCometDistSquared = 1000 * 1000;
 
-    for (const p of planets) {
-      const dist = spaceship.position.distanceTo(p.position);
-      if (p.isComet) {
-        hasComet = true;
-        closestCometDist = Math.min(closestCometDist, dist);
+    for (let index = 0; index < planets.length; index++) {
+      const body = planets[index];
+      if (body.isDormant) {
+        continue;
       }
-      if (p.atmosphereRadius && dist < p.atmosphereRadius) {
+      const distanceSquared = spaceship.position.distanceToSquared(body.position);
+      if (body.isComet) {
+        hasComet = true;
+        if (distanceSquared < closestCometDistSquared) {
+          closestCometDistSquared = distanceSquared;
+        }
+      }
+      const outerRadius = body.atmosphereRadius;
+      if (outerRadius && distanceSquared < outerRadius * outerRadius) {
         isDragging = true;
-        const outerR = p.atmosphereRadius;
-        const depth = Math.max(0, outerR - dist) / (outerR - p.radius);
+        const distance = Math.sqrt(distanceSquared);
+        const depth = Math.max(0, outerRadius - distance) / (outerRadius - body.radius);
         dragIntensity = Math.max(dragIntensity, depth);
       }
     }
 
     sfx.updateAtmosphericDrag(isDragging, dragIntensity);
-    sfx.updateCometProximity(hasComet, closestCometDist);
+    sfx.updateCometProximity(hasComet, Math.sqrt(closestCometDistSquared));
   });
 }

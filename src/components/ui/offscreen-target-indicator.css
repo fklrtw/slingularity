@@ -1,0 +1,62 @@
+.offscreen-target-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  overflow: hidden;
+}
+
+.offscreen-target-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--transition-normal),
+    visibility var(--transition-normal);
+  will-change: transform;
+}
+
+.offscreen-target-indicator.is-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.offscreen-target-chevron {
+  width: 24px;
+  height: 24px;
+  display: block;
+  color: var(--theme-primary);
+  filter: drop-shadow(var(--shadow-primary));
+  will-change: transform;
+}
+
+.offscreen-target-distance {
+  font-family: var(--font-main), sans-serif;
+  font-size: 13px;
+  letter-spacing: var(--spacing-ls-tight);
+  color: var(--theme-primary);
+  text-shadow: var(--shadow-primary);
+  background: var(--ui-bay-bg);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--border-radius-sm);
+  padding: 1px 5px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.offscreen-target-indicator.is-portal .offscreen-target-chevron {
+  color: var(--theme-portal);
+  filter: drop-shadow(0 0 8px var(--theme-portal-glow));
+}
+
+.offscreen-target-indicator.is-portal .offscreen-target-distance {
+  color: var(--theme-portal);
+  border-color: var(--theme-portal);
+  text-shadow: 0 0 8px var(--theme-portal-glow);
+}

@@ -1,18 +1,23 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { Vector3 } from 'three';
-import { useGameStore } from './store';
-import { SUN_CORE_SIZE } from './entities/sun.config';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  DIFFICULTY_DEFAULT_PRESET,
   DIFFICULTY_ENERGY_DIST,
   DIFFICULTY_ENERGY_TIME,
+  DIFFICULTY_PRESETS,
   DIFFICULTY_SCORING_INITIAL_SCORE_BASE,
-
+  DIFFICULTY_SUN_GROWTH,
 } from './difficulty.config';
-import { TEXT_REASON_LOST_IN_SPACE, TEXT_REASON_NO_SCORE, TEXT_REASON_SUN_CONSUMED } from './text.config';
+import { SOLAR_SYSTEM_VELOCITY_MAX } from './entities/solar-system.config';
+import { SUN_CORE_SIZE } from './entities/sun.config';
+import { useGameStore } from './store';
+import { TEXT_REASON_SUN_CONSUMED } from './text.config';
 import { scaleAsymptotic } from './utils/difficulty';
 
 describe('useGameStore', () => {
   beforeEach(() => {
+    useGameStore.getState().setIsDebug(false);
+    useGameStore.getState().setDifficultyPreset('normal');
     useGameStore.getState().resetGame();
     useGameStore.getState().finishLoadingLevel();
     useGameStore.getState().finishStarting();
@@ -29,7 +34,11 @@ describe('useGameStore', () => {
   });
 
   it('should calculate skip bonuses correctly in setOrbitingPlanet', () => {
-    useGameStore.setState({ lastPlanetIndex: 1, orbitingPlanetIndex: 1, travelDistanceSinceOrbit: 0 });
+    useGameStore.setState({
+      lastPlanetIndex: 1,
+      orbitingPlanetIndex: 1,
+      travelDistanceSinceOrbit: 0,
+    });
     useGameStore.getState().setOrbitingPlanet(4);
 
     // numSkipped = 4 - 1 - 1 = 2
@@ -51,70 +60,94 @@ describe('useGameStore', () => {
     expect(state.highScores.inStableOrbit).toBeGreaterThan(DIFFICULTY_SCORING_INITIAL_SCORE_BASE);
   });
 
-  it('should decrease score and trigger game over sequence on addDistance', () => {
+  it('should pause high score recording while Demo Player is active while still updating live score', () => {
+    useGameStore.setState({
+      highScores: { allTime: 0, atLevelFinish: 0, inStableOrbit: 0 },
+      highScoresByDifficulty: {
+        easy: { allTime: 0, atLevelFinish: 0, inStableOrbit: 0 },
+        normal: { allTime: 0, atLevelFinish: 0, inStableOrbit: 0 },
+        hard: { allTime: 0, atLevelFinish: 0, inStableOrbit: 0 },
+        custom: { allTime: 0, atLevelFinish: 0, inStableOrbit: 0 },
+      },
+      lastPlanetIndex: 1,
+      orbitingPlanetIndex: 1,
+    });
+    useGameStore.getState().updateDemoPlayerSettings({ enabled: true });
+    useGameStore.getState().setOrbitingPlanet(5);
+
+    const orbitState = useGameStore.getState();
+    expect(orbitState.score.toNumber()).toBeGreaterThan(DIFFICULTY_SCORING_INITIAL_SCORE_BASE);
+    expect(orbitState.highScores.allTime).toBe(0);
+    expect(orbitState.highScores.inStableOrbit).toBe(0);
+
+    orbitState.finishLevel();
+    const finishState = useGameStore.getState();
+    expect(finishState.levelFinished).toBe(true);
+    expect(finishState.highScores.allTime).toBe(0);
+    expect(finishState.highScores.atLevelFinish).toBe(0);
+
+    useGameStore.getState().updateDemoPlayerSettings({ enabled: false });
+  });
+
+  it('should clamp score to zero without triggering game over on addDistance', () => {
     const store = useGameStore.getState();
-    const safePos = new Vector3(50, 0, 0);
     const penaltyFactor = scaleAsymptotic(
       1,
       DIFFICULTY_ENERGY_DIST.start,
       DIFFICULTY_ENERGY_DIST.limit,
-      DIFFICULTY_ENERGY_DIST.halfLife
+      DIFFICULTY_ENERGY_DIST.halfLife,
     );
-    const distToDeplete = (DIFFICULTY_SCORING_INITIAL_SCORE_BASE / penaltyFactor) + 1;
-    store.addDistance(distToDeplete, safePos);
+    const distToDeplete = DIFFICULTY_SCORING_INITIAL_SCORE_BASE / penaltyFactor + 1;
+    store.addDistance(distToDeplete);
 
     const state = useGameStore.getState();
     expect(state.score.toString()).toBe('0');
-    expect(state.isDying).toBe(true);
-    expect(state.gameOverReason).toBe(TEXT_REASON_NO_SCORE);
+    expect(state.distanceTraveled).toBeCloseTo(distToDeplete, 5);
+    expect(state.isDying).toBe(false);
+    expect(state.isSpaceshipAnnihilated).toBe(false);
+    expect(state.gameOver).toBe(false);
+    expect(state.gameOverReason).toBe('');
   });
 
-  it('should decrease score and trigger game over sequence on tickTime', () => {
+  it('should clamp score to zero without triggering game over on tickTime', () => {
     const store = useGameStore.getState();
-    const safePos = new Vector3(50, 0, 0);
     const penaltyFactor = scaleAsymptotic(
       1,
       DIFFICULTY_ENERGY_TIME.start,
       DIFFICULTY_ENERGY_TIME.limit,
-      DIFFICULTY_ENERGY_TIME.halfLife
+      DIFFICULTY_ENERGY_TIME.halfLife,
     );
-    const timeToDeplete = (DIFFICULTY_SCORING_INITIAL_SCORE_BASE / penaltyFactor) + 1;
-    store.tickTime(timeToDeplete, safePos);
+    const timeToDeplete = DIFFICULTY_SCORING_INITIAL_SCORE_BASE / penaltyFactor + 1;
+    store.tickTime(timeToDeplete);
 
     const state = useGameStore.getState();
     expect(state.score.toString()).toBe('0');
-    expect(state.isDying).toBe(true);
-    expect(state.gameOverReason).toBe(TEXT_REASON_NO_SCORE);
+    expect(state.isDying).toBe(false);
+    expect(state.isSpaceshipAnnihilated).toBe(false);
+    expect(state.gameOver).toBe(false);
+    expect(state.gameOverReason).toBe('');
   });
 
-  it('should use "lost in space" reason only if far outside solar system boundary', () => {
+  it('should keep score clamped at zero and continue tracking distance without annihilation', () => {
     const store = useGameStore.getState();
-    const portalPos = new Vector3(100, 0, 0);
-    store.setPortalPosition(portalPos);
-    const boundary = portalPos.length() + 50;
-
-    store.resetGame();
-    store.finishLoadingLevel();
-    store.setPortalPosition(portalPos);
-    store.finishStarting();
-    const insidePos = new Vector3(boundary - 1, 0, 0);
     const penaltyFactor = scaleAsymptotic(
       1,
       DIFFICULTY_ENERGY_DIST.start,
       DIFFICULTY_ENERGY_DIST.limit,
-      DIFFICULTY_ENERGY_DIST.halfLife
+      DIFFICULTY_ENERGY_DIST.halfLife,
     );
-    const distToDeplete = (DIFFICULTY_SCORING_INITIAL_SCORE_BASE / penaltyFactor) + 1;
-    store.addDistance(distToDeplete, insidePos);
-    expect(useGameStore.getState().gameOverReason).toBe(TEXT_REASON_NO_SCORE);
+    const distToDeplete = DIFFICULTY_SCORING_INITIAL_SCORE_BASE / penaltyFactor + 1;
+    store.addDistance(distToDeplete);
+    store.addDistance(250);
+    store.tickTime(10);
 
-    store.resetGame();
-    store.finishLoadingLevel();
-    store.setPortalPosition(portalPos);
-    store.finishStarting();
-    const outsidePos = new Vector3(boundary + 1, 0, 0);
-    store.addDistance(distToDeplete, outsidePos);
-    expect(useGameStore.getState().gameOverReason).toBe(TEXT_REASON_LOST_IN_SPACE);
+    const state = useGameStore.getState();
+    expect(state.score.toString()).toBe('0');
+    expect(state.distanceTraveled).toBeCloseTo(distToDeplete + 250, 5);
+    expect(state.isDying).toBe(false);
+    expect(state.isSpaceshipAnnihilated).toBe(false);
+    expect(state.gameOver).toBe(false);
+    expect(state.gameOverReason).toBe('');
   });
 
   it('should grow the sun exponentially', () => {
@@ -123,13 +156,32 @@ describe('useGameStore', () => {
     store.growSun(dt);
     const radius1 = useGameStore.getState().sunRadius;
 
-    const expectedRadius1 = SUN_CORE_SIZE * Math.pow(1 + store.sunGrowthRate, dt);
+    const expectedRadius1 = SUN_CORE_SIZE * (1 + store.sunGrowthRate) ** dt;
     expect(radius1).toBeCloseTo(expectedRadius1, 5);
 
     store.growSun(dt);
     const radius2 = useGameStore.getState().sunRadius;
-    const expectedRadius2 = expectedRadius1 * Math.pow(1 + store.sunGrowthRate, dt);
+    const expectedRadius2 = expectedRadius1 * (1 + store.sunGrowthRate) ** dt;
     expect(radius2).toBeCloseTo(expectedRadius2, 5);
+  });
+
+  it('should cap sun radial expansion speed below SOLAR_SYSTEM_VELOCITY_MAX', () => {
+    const store = useGameStore.getState();
+    const initialRadius = 2000;
+    const dt = 0.5;
+    useGameStore.setState({
+      sunRadius: initialRadius,
+      sunGrowthRate: 10.0,
+      sunSupernovaRadius: 100000,
+      sunStatus: 'normal',
+    });
+
+    store.growSun(dt);
+    const updatedRadius = useGameStore.getState().sunRadius;
+    const radialExpansionSpeed = (updatedRadius - initialRadius) / dt;
+
+    expect(updatedRadius).toBeCloseTo(initialRadius + DIFFICULTY_SUN_GROWTH.maxRadialSpeed * dt, 5);
+    expect(radialExpansionSpeed).toBeLessThan(SOLAR_SYSTEM_VELOCITY_MAX);
   });
 
   it('should increment resetCounter on resetGame and maintain gameStarted state', () => {
@@ -148,6 +200,49 @@ describe('useGameStore', () => {
     expect(useGameStore.getState().resetCounter).toBe(initialCounter + 1);
   });
 
+  it('should restart the mission at the requested level via setLevel', () => {
+    const initialCounter = useGameStore.getState().resetCounter;
+    // dirty some state to verify it is reset
+    useGameStore.setState({ planetsOrbited: 3, distanceTraveled: 99, gameStarted: true });
+    useGameStore.getState().setLevel(7);
+
+    const state = useGameStore.getState();
+    expect(state.level).toBe(7);
+    expect(state.resetCounter).toBe(initialCounter + 1);
+    expect(state.planetsOrbited).toBe(0);
+    expect(state.distanceTraveled).toBe(0);
+    expect(state.score.toString()).toBe(DIFFICULTY_SCORING_INITIAL_SCORE_BASE.toString());
+    expect(state.annihilatedPlanets.size).toBe(0);
+    // the mission keeps running, the start screen must not reappear
+    expect(state.gameStarted).toBe(true);
+  });
+
+  it('should apply the pacing of the requested level via setLevel', () => {
+    useGameStore.getState().setLevel(1);
+    const levelOneGrowth = useGameStore.getState().sunGrowthRate;
+    useGameStore.getState().setLevel(10);
+    // sun growth scales asymptotically upwards with the level
+    expect(useGameStore.getState().sunGrowthRate).toBeGreaterThan(levelOneGrowth);
+  });
+
+  it('should clamp setLevel to an integer of at least 1', () => {
+    useGameStore.getState().setLevel(0);
+    expect(useGameStore.getState().level).toBe(1);
+    useGameStore.getState().setLevel(-5);
+    expect(useGameStore.getState().level).toBe(1);
+    useGameStore.getState().setLevel(3.9);
+    expect(useGameStore.getState().level).toBe(3);
+  });
+
+  it('should ignore non-finite values in setLevel', () => {
+    useGameStore.getState().setLevel(4);
+    const counter = useGameStore.getState().resetCounter;
+    useGameStore.getState().setLevel(Number.NaN);
+    useGameStore.getState().setLevel(Number.POSITIVE_INFINITY);
+    expect(useGameStore.getState().level).toBe(4);
+    expect(useGameStore.getState().resetCounter).toBe(counter);
+  });
+
   it('should annihilate the next active planet upon release', () => {
     const store = useGameStore.getState();
     store.setTotalPlanets(2);
@@ -157,6 +252,69 @@ describe('useGameStore', () => {
     const state = useGameStore.getState();
     expect(state.orbitingPlanetIndex).toBe(null);
     expect(state.annihilatedPlanets.has(1)).toBe(true);
+  });
+
+  it('should annihilate an explicitly targeted planet and all skipped inner planets', () => {
+    useGameStore.setState({
+      totalPlanets: 4,
+      orbitingPlanetIndex: 1,
+      annihilatedPlanets: new Set(),
+      lastAnnihilatedIndex: null,
+      laserEvent: null,
+    });
+
+    useGameStore.getState().annihilateNextPlanet(3);
+
+    const state = useGameStore.getState();
+    expect(state.annihilatedPlanets.has(1)).toBe(true);
+    expect(state.annihilatedPlanets.has(2)).toBe(true);
+    expect(state.annihilatedPlanets.has(3)).toBe(true);
+    expect(state.annihilatedPlanets.has(4)).toBe(false);
+    // sun (index 0) and comets (indices > totalPlanets) must remain untouched
+    expect(state.annihilatedPlanets.has(0)).toBe(false);
+    expect(state.annihilatedPlanets.has(5)).toBe(false);
+    expect(state.orbitingPlanetIndex).toBe(null);
+    expect(state.lastAnnihilatedIndex).toBe(3);
+    expect(state.laserEvent?.targetIndex).toBe(3);
+  });
+
+  it('should preserve comet orbit when annihilating a regular planet by index', () => {
+    useGameStore.setState({
+      totalPlanets: 3,
+      orbitingPlanetIndex: 5,
+      annihilatedPlanets: new Set(),
+      lastAnnihilatedIndex: null,
+      laserEvent: null,
+    });
+
+    useGameStore.getState().annihilateNextPlanet(2);
+
+    const state = useGameStore.getState();
+    expect(state.annihilatedPlanets.has(1)).toBe(true);
+    expect(state.annihilatedPlanets.has(2)).toBe(true);
+    expect(state.annihilatedPlanets.has(3)).toBe(false);
+    expect(state.orbitingPlanetIndex).toBe(5);
+    expect(state.laserEvent?.targetIndex).toBe(2);
+  });
+
+  it('should ignore invalid or already annihilated explicit target indices', () => {
+    useGameStore.setState({
+      totalPlanets: 3,
+      orbitingPlanetIndex: null,
+      annihilatedPlanets: new Set([1]),
+      lastAnnihilatedIndex: null,
+      laserEvent: null,
+    });
+
+    useGameStore.getState().annihilateNextPlanet(0);
+    useGameStore.getState().annihilateNextPlanet(4);
+    useGameStore.getState().annihilateNextPlanet(1);
+
+    const state = useGameStore.getState();
+    expect(state.annihilatedPlanets.size).toBe(1);
+    expect(state.annihilatedPlanets.has(1)).toBe(true);
+    expect(state.lastAnnihilatedIndex).toBe(null);
+    expect(state.laserEvent).toBe(null);
   });
 
   it('should automatically disintegrate all planets closer to the sun upon capturing a further one', () => {
@@ -172,22 +330,27 @@ describe('useGameStore', () => {
 
   it('should maintain score across level transitions', () => {
     const store = useGameStore.getState();
-    const safePos = new Vector3(50, 0, 0);
     const penaltyFactor = scaleAsymptotic(
       1,
       DIFFICULTY_ENERGY_DIST.start,
       DIFFICULTY_ENERGY_DIST.limit,
-      DIFFICULTY_ENERGY_DIST.halfLife
+      DIFFICULTY_ENERGY_DIST.halfLife,
     );
-    store.addDistance(10, safePos);
+    store.addDistance(10);
     const expectedPenalty = 10 * penaltyFactor;
-    expect(useGameStore.getState().score.toString()).toBe((DIFFICULTY_SCORING_INITIAL_SCORE_BASE - expectedPenalty).toString());
+    expect(useGameStore.getState().score.toString()).toBe(
+      (DIFFICULTY_SCORING_INITIAL_SCORE_BASE - expectedPenalty).toString(),
+    );
 
     store.startNextLevel();
-    expect(useGameStore.getState().score.toString()).toBe((DIFFICULTY_SCORING_INITIAL_SCORE_BASE - expectedPenalty).toString());
+    expect(useGameStore.getState().score.toString()).toBe(
+      (DIFFICULTY_SCORING_INITIAL_SCORE_BASE - expectedPenalty).toString(),
+    );
 
     store.initLevel(); // should not reset score
-    expect(useGameStore.getState().score.toString()).toBe((DIFFICULTY_SCORING_INITIAL_SCORE_BASE - expectedPenalty).toString());
+    expect(useGameStore.getState().score.toString()).toBe(
+      (DIFFICULTY_SCORING_INITIAL_SCORE_BASE - expectedPenalty).toString(),
+    );
   });
 
   it('should track travelDistanceSinceOrbit and award travel points with multiplier', () => {
@@ -195,11 +358,10 @@ describe('useGameStore', () => {
     useGameStore.getState().finishLoadingLevel();
     useGameStore.getState().finishStarting();
     const store = useGameStore.getState();
-    const safePos = new Vector3(50, 0, 0);
 
     useGameStore.setState({ lastPlanetIndex: 1, orbitingPlanetIndex: null });
 
-    store.addDistance(100, safePos);
+    store.addDistance(100);
     expect(useGameStore.getState().travelDistanceSinceOrbit).toBe(100);
 
     // Level 1: penaltyFactor = 5. Skip 1 planet (p2) to reach p3.
@@ -233,20 +395,81 @@ describe('useGameStore', () => {
     expect(useGameStore.getState().isFinishing).toBe(true);
   });
 
+  it('should automatically annihilate skipped planets and emit laserEvent when entering the portal', () => {
+    useGameStore.setState({
+      totalPlanets: 5,
+      lastPlanetIndex: 1,
+      orbitingPlanetIndex: 2,
+      annihilatedPlanets: new Set([1]),
+      laserEvent: null,
+    });
+
+    useGameStore.getState().startFinishing();
+
+    const state = useGameStore.getState();
+    expect(state.annihilatedPlanets.has(1)).toBe(true);
+    expect(state.annihilatedPlanets.has(2)).toBe(true);
+    expect(state.annihilatedPlanets.has(3)).toBe(true);
+    expect(state.annihilatedPlanets.has(4)).toBe(true);
+    expect(state.annihilatedPlanets.has(5)).toBe(true);
+    // sun (index 0) and comets (indices > totalPlanets) must remain untouched
+    expect(state.annihilatedPlanets.has(0)).toBe(false);
+    expect(state.annihilatedPlanets.has(6)).toBe(false);
+    expect(state.orbitingPlanetIndex).toBe(null);
+    expect(state.laserEvent?.targetIndex).toBe(5);
+  });
+
+  it('should not emit laserEvent when all planets are already annihilated before entering the portal', () => {
+    useGameStore.setState({
+      totalPlanets: 3,
+      lastPlanetIndex: 3,
+      orbitingPlanetIndex: null,
+      annihilatedPlanets: new Set([1, 2, 3]),
+      laserEvent: null,
+    });
+
+    useGameStore.getState().startFinishing();
+
+    const state = useGameStore.getState();
+    expect(state.isFinishing).toBe(true);
+    expect(state.laserEvent).toBe(null);
+  });
+
+  it('should annihilate skipped planets and emit laserEvent when entering the portal in debug mode', () => {
+    useGameStore.setState({
+      isDebug: true,
+      totalPlanets: 4,
+      lastPlanetIndex: 1,
+      orbitingPlanetIndex: 1,
+      annihilatedPlanets: new Set(),
+      laserEvent: null,
+    });
+
+    useGameStore.getState().startFinishing();
+
+    const state = useGameStore.getState();
+    expect(state.isFinishing).toBe(true);
+    expect(state.levelFinished).toBe(true);
+    expect(state.annihilatedPlanets.has(1)).toBe(true);
+    expect(state.annihilatedPlanets.has(2)).toBe(true);
+    expect(state.annihilatedPlanets.has(3)).toBe(true);
+    expect(state.annihilatedPlanets.has(4)).toBe(true);
+    expect(state.orbitingPlanetIndex).toBe(null);
+    expect(state.laserEvent?.targetIndex).toBe(4);
+  });
+
   it('should handle isLoadingLevel and isStarting state correctly', () => {
     useGameStore.getState().resetGame();
     const store = useGameStore.getState();
-    const safePos = new Vector3(50, 0, 0);
-
     // initially we are loading the level
     expect(store.isLoadingLevel).toBe(true);
     expect(store.isStarting).toBe(false);
 
     const initialScore = store.score.toString();
-    store.addDistance(100, safePos);
+    store.addDistance(100);
     expect(store.score.toString()).toBe(initialScore);
 
-    store.tickTime(1, safePos);
+    store.tickTime(1);
     expect(store.score.toString()).toBe(initialScore);
 
     const initialSunRadius = store.sunRadius;
@@ -259,10 +482,10 @@ describe('useGameStore', () => {
     expect(useGameStore.getState().isStarting).toBe(true);
 
     // under portal emergence (isStarting), simulation remains paused
-    useGameStore.getState().addDistance(100, safePos);
+    useGameStore.getState().addDistance(100);
     expect(useGameStore.getState().score.toString()).toBe(initialScore);
 
-    useGameStore.getState().tickTime(1, safePos);
+    useGameStore.getState().tickTime(1);
     expect(useGameStore.getState().score.toString()).toBe(initialScore);
 
     useGameStore.getState().growSun(1);
@@ -273,7 +496,7 @@ describe('useGameStore', () => {
     expect(useGameStore.getState().isStarting).toBe(false);
 
     // score penalty and sun growth should now be active
-    useGameStore.getState().addDistance(1, safePos);
+    useGameStore.getState().addDistance(1);
     expect(useGameStore.getState().score.toString()).not.toBe(initialScore);
 
     useGameStore.getState().growSun(1);
@@ -290,13 +513,55 @@ describe('useGameStore', () => {
 
   it('should trigger supernova flash when sunRadius hits sunSupernovaRadius', () => {
     const store = useGameStore.getState();
-    useGameStore.setState({ sunRadius: 100, sunSupernovaRadius: 110, sunStatus: 'normal', lastPlanetDist: 100 });
+    useGameStore.setState({
+      sunRadius: 100,
+      sunSupernovaRadius: 110,
+      sunStatus: 'normal',
+      lastPlanetDist: 100,
+    });
 
     store.growSun(10); // Grow past 110
 
     const state = useGameStore.getState();
     expect(state.sunStatus).toBe('supernova_flash');
     expect(state.sunRadius).toBe(110);
+  });
+
+  it('ends the run when the sun reaches the supernova radius before swallowing the portal', () => {
+    useGameStore.setState({
+      sunRadius: 100,
+      sunSupernovaRadius: 110,
+      sunStatus: 'normal',
+      lastPlanetDist: 100,
+      levelFinished: false,
+      isFinishing: false,
+      gameOver: false,
+    });
+
+    useGameStore.getState().growSun(10);
+
+    const state = useGameStore.getState();
+    expect(state.sunStatus).toBe('supernova_flash');
+    expect(state.gameOver).toBe(true);
+    expect(state.gameOverReason).toBe('The sun consumed the system');
+  });
+
+  it('keeps victory observation intact when the sun reaches the supernova radius after a win', () => {
+    useGameStore.setState({
+      sunRadius: 100,
+      sunSupernovaRadius: 110,
+      sunStatus: 'normal',
+      lastPlanetDist: 100,
+      levelFinished: true,
+      isFinishing: false,
+      gameOver: false,
+    });
+
+    useGameStore.getState().growSun(10);
+
+    const state = useGameStore.getState();
+    expect(state.sunStatus).toBe('supernova_flash');
+    expect(state.gameOver).toBe(false);
   });
 
   it('should manage portal position', () => {
@@ -340,7 +605,9 @@ describe('useGameStore', () => {
     if (state.sunRadius >= state.lastPlanetDist) {
       store.startDying(TEXT_REASON_SUN_CONSUMED);
     }
-    expect(useGameStore.getState().isDying).toBe(true);
+    // growth now ends the run itself, so the explicit dying call is only the fallback
+    const finalState = useGameStore.getState();
+    expect(finalState.isDying || finalState.gameOver).toBe(true);
   });
 
   it('should disable rings via disableRings', () => {
@@ -362,12 +629,11 @@ describe('useGameStore', () => {
 
   it('should not decrease score if level is finished (but can during finishing/observation)', () => {
     const store = useGameStore.getState();
-    const safePos = new Vector3(50, 0, 0);
 
     store.resetGame();
     store.finishLevel();
     const initialScore2 = useGameStore.getState().score.toString();
-    store.addDistance(1000, safePos);
+    store.addDistance(1000);
     expect(useGameStore.getState().score.toString()).toBe(initialScore2);
   });
 
@@ -404,17 +670,16 @@ describe('useGameStore', () => {
 
   it('should disable scoring and penalties when isDebug is true', () => {
     const store = useGameStore.getState();
-    const safePos = new Vector3(50, 0, 0);
     const initialScore = store.score.toString();
 
     store.setIsDebug(true);
 
     // No penalty on distance
-    store.addDistance(1000, safePos);
+    store.addDistance(1000);
     expect(useGameStore.getState().score.toString()).toBe(initialScore);
 
     // No penalty on time
-    store.tickTime(100, safePos);
+    store.tickTime(100);
     expect(useGameStore.getState().score.toString()).toBe(initialScore);
 
     // No score bonus on capture
@@ -441,5 +706,171 @@ describe('useGameStore', () => {
 
     store.initLevel();
     expect(useGameStore.getState().isPortalAnnihilated).toBe(false);
+  });
+
+  it('should switch difficulty presets and recalculate pacing multipliers', () => {
+    const store = useGameStore.getState();
+    store.setDifficultyPreset('easy');
+    const easyState = useGameStore.getState();
+    expect(easyState.settings.difficultyPreset).toBe('easy');
+    expect(easyState.sunGrowthRate).toBeCloseTo(
+      scaleAsymptotic(
+        1,
+        DIFFICULTY_SUN_GROWTH.start,
+        DIFFICULTY_SUN_GROWTH.limit,
+        DIFFICULTY_SUN_GROWTH.halfLife,
+      ) * DIFFICULTY_PRESETS.easy.sunGrowthMultiplier,
+      5,
+    );
+
+    store.setDifficultyPreset('hard');
+    const hardState = useGameStore.getState();
+    expect(hardState.settings.difficultyPreset).toBe('hard');
+    expect(hardState.settings.difficultyParams.outerFunnelStrength).toBe(0);
+    expect(hardState.sunGrowthRate).toBeGreaterThan(easyState.sunGrowthRate);
+  });
+
+  it('should auto-switch to custom preset when updating a single difficulty parameter', () => {
+    const store = useGameStore.getState();
+    store.setDifficultyPreset(DIFFICULTY_DEFAULT_PRESET);
+    store.updateDifficultyParam('outerFunnelStrength', 0.35);
+
+    const state = useGameStore.getState();
+    expect(state.settings.difficultyPreset).toBe('custom');
+    expect(state.settings.difficultyParams.outerFunnelStrength).toBe(0.35);
+  });
+
+  it('should track high scores independently per difficulty preset', () => {
+    const store = useGameStore.getState();
+    store.setDifficultyPreset('easy');
+    useGameStore.setState({ lastPlanetIndex: 1, score: useGameStore.getState().score });
+    store.setOrbitingPlanet(5);
+    const easyHighScore = useGameStore.getState().highScoresByDifficulty.easy.allTime;
+    expect(easyHighScore).toBeGreaterThan(DIFFICULTY_SCORING_INITIAL_SCORE_BASE);
+
+    store.setDifficultyPreset('hard');
+    expect(useGameStore.getState().highScores.allTime).toBe(
+      useGameStore.getState().highScoresByDifficulty.hard.allTime,
+    );
+    expect(useGameStore.getState().highScoresByDifficulty.easy.allTime).toBe(easyHighScore);
+  });
+
+  it('should not trigger game over from supernova or death after entering the portal', () => {
+    const store = useGameStore.getState();
+    store.setLastPlanetDist(200);
+    store.startFinishing();
+    store.triggerSupernova(TEXT_REASON_SUN_CONSUMED);
+    store.startDying(TEXT_REASON_SUN_CONSUMED);
+    store.triggerGameOver(TEXT_REASON_SUN_CONSUMED);
+    store.completeGameOver(TEXT_REASON_SUN_CONSUMED);
+
+    const finishingState = useGameStore.getState();
+    expect(finishingState.sunStatus).toBe('supernova_expanding');
+    expect(finishingState.gameOver).toBe(false);
+    expect(finishingState.isDying).toBe(false);
+
+    store.finishLevel();
+    useGameStore.setState({ sunStatus: 'normal' });
+    store.triggerSupernova(TEXT_REASON_SUN_CONSUMED);
+
+    const finishedState = useGameStore.getState();
+    expect(finishedState.levelFinished).toBe(true);
+    expect(finishedState.sunStatus).toBe('supernova_expanding');
+    expect(finishedState.gameOver).toBe(false);
+  });
+
+  it('should increment resetCounter when changing difficulty preset before starting game', () => {
+    useGameStore.setState({ gameStarted: false });
+    const initialResetCounter = useGameStore.getState().resetCounter;
+    useGameStore.getState().setDifficultyPreset('hard');
+    expect(useGameStore.getState().resetCounter).toBe(initialResetCounter + 1);
+
+    useGameStore.setState({ gameStarted: true });
+    const midRunResetCounter = useGameStore.getState().resetCounter;
+    useGameStore.getState().setDifficultyPreset('easy');
+    expect(useGameStore.getState().resetCounter).toBe(midRunResetCounter);
+  });
+
+  it('should keep isSpaceshipAnnihilated false when triggerSupernova ends the game', () => {
+    const store = useGameStore.getState();
+    store.resetGame(false);
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+
+    store.triggerSupernova(TEXT_REASON_SUN_CONSUMED);
+    expect(useGameStore.getState().gameOver).toBe(true);
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+  });
+
+  it('should preserve isSpaceshipAnnihilated true if triggerSupernova fires after spaceship death', () => {
+    const store = useGameStore.getState();
+    store.resetGame(false);
+    store.startDying('Crashed into a planet.');
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(true);
+
+    store.triggerSupernova(TEXT_REASON_SUN_CONSUMED);
+    expect(useGameStore.getState().gameOver).toBe(true);
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(true);
+  });
+
+  it('should set isSpaceshipAnnihilated on score depletion and annihilateSpaceship, and reset on level transitions', () => {
+    const store = useGameStore.getState();
+    store.resetGame(false);
+    useGameStore.setState({
+      isLoadingLevel: false,
+      isStarting: false,
+      isDebug: false,
+      settingsMenuOpen: false,
+      score: useGameStore.getState().score.minus(999999),
+    });
+    store.tickTime(1);
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+
+    store.resetGame(false);
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+
+    store.annihilateSpaceship();
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(true);
+
+    store.initLevel();
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+
+    store.annihilateSpaceship();
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(true);
+
+    store.startNextLevel();
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+
+    // ignore annihilateSpaceship during finishing or finished victory observation mode
+    store.startFinishing();
+    store.annihilateSpaceship();
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+
+    store.finishLevel();
+    store.annihilateSpaceship();
+    expect(useGameStore.getState().isSpaceshipAnnihilated).toBe(false);
+  });
+
+  it('should allow orbit capture during game over without scoring or skip-annihilation', () => {
+    const store = useGameStore.getState();
+    store.resetGame(false);
+    const initialScore = useGameStore.getState().score.toNumber();
+    const initialHighScore = useGameStore.getState().highScores.inStableOrbit;
+    const initialPlanetsOrbited = useGameStore.getState().planetsOrbited;
+    useGameStore.setState({
+      gameOver: true,
+      orbitingPlanetIndex: 1,
+      lastPlanetIndex: 1,
+      travelDistanceSinceOrbit: 500,
+    });
+
+    store.setOrbitingPlanet(3, new Vector3(100, 0, 0));
+
+    const updatedState = useGameStore.getState();
+    expect(updatedState.orbitingPlanetIndex).toBe(3);
+    expect(updatedState.score.toNumber()).toBe(initialScore);
+    expect(updatedState.highScores.inStableOrbit).toBe(initialHighScore);
+    expect(updatedState.planetsOrbited).toBe(initialPlanetsOrbited);
+    expect(updatedState.floatingScores).toHaveLength(0);
+    expect(updatedState.annihilatedPlanets.size).toBe(0);
   });
 });

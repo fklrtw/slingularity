@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
 import { ShaderChunk } from 'three';
-import { planetFragmentShader, planetVertexShader } from './planet';
+import { describe, expect, it } from 'vitest';
+import { paintFragmentShader, planetFragmentShader, planetVertexShader } from './planet';
 
 /**
  * Utility to expand Three.js shader includes for analysis.
@@ -50,5 +50,26 @@ describe('Planet Shader Compilation (String Analysis)', () => {
     expect(planetFragmentShader).toContain('#ifdef USE_SHADOWMAP');
     // Ensure it's called with ()
     expect(planetFragmentShader).toContain('getShadowMask()');
+  });
+
+  it('fragment shader should use seamless 3D fBM clouds and smooth atmospheric rim lighting', () => {
+    expect(planetVertexShader).toContain('varying vec3 vLocalPos;');
+    expect(planetFragmentShader).toContain('float planetFbm3D(vec3 coordinates)');
+    expect(planetFragmentShader).toContain('terminatorBand');
+    expect(planetFragmentShader).toContain('litRimMask');
+  });
+
+  it('paint fragment shader should declare cone, forward deform, and turbulence uniforms', () => {
+    expect(paintFragmentShader).toContain('uniform float uConeHalfAngle;');
+    expect(paintFragmentShader).toContain('uniform float uConeSoftness;');
+    expect(paintFragmentShader).toContain('uniform float uForwardDeform;');
+    expect(paintFragmentShader).toContain('uniform float uInnerProgress;');
+    expect(paintFragmentShader).toContain('uniform float uSeed;');
+    expect(paintFragmentShader).toContain('innerFade');
+    expect(paintFragmentShader).toContain('valueNoise');
+    expect(paintFragmentShader).toContain('turbulence');
+    expect(paintFragmentShader).toContain('directionalRadius');
+    expect(paintFragmentShader).toContain('atan(centered.y, centered.x)');
+    expect(paintFragmentShader).toContain('coneMask');
   });
 });

@@ -7,35 +7,45 @@ import React, { useEffect, useRef } from 'react';
 import type { Mesh } from 'three';
 import * as THREE from 'three';
 import {
+  APP_LOADING_FALLBACK_DURATION_MS,
   APP_LOADING_MIN_DURATION_MS,
   APP_LOADING_MOUNT_DELAY_MS,
-  APP_LOADING_FALLBACK_DURATION_MS,
 } from './app.config';
+import { CAMERA_FAR, CAMERA_FOV, CAMERA_INITIAL_POS, CAMERA_NEAR } from './camera.config';
 import { Background } from './components/environment/background';
 import { Effects } from './components/environment/effects';
+import { DemoTrajectoryOverlay } from './components/indicators/demo-trajectory-overlay';
 import { OrbitLines } from './components/indicators/orbit-lines';
 import { TargetLines } from './components/indicators/target-lines';
-import { CAMERA_FOV, CAMERA_INITIAL_POS } from './camera.config';
 import { FinishScreen } from './components/ui/finish-screen';
 import { FloatingScores } from './components/ui/floating-scores';
 import { GameOverScreen } from './components/ui/game-over-screen';
 import { Hud } from './components/ui/hud';
-import { Minimap } from './components/ui/minimap';
-import { StartScreen } from './components/ui/start-screen';
 import { LevelLoadingScreen } from './components/ui/level-loading-screen';
-import { Soundboard } from './components/ui/soundboard';
+import { OffscreenTargetIndicator } from './components/ui/offscreen-target-indicator';
+import { StartScreen } from './components/ui/start-screen';
+import { AnnihilationDebris } from './entities/annihilation-debris';
 import { Portal } from './entities/portal';
-import { type SystemRefData, SolarSystem } from './entities/solar-system';
+import { SolarSystem, type SystemRefData } from './entities/solar-system';
 import { Spaceship } from './entities/spaceship';
 import { Sun } from './entities/sun';
-const AudioEngine = React.lazy(() => import('./components/audio/AudioEngine'));
 
-import { useCameraEffects } from './hooks/use-camera-effects';
+const AudioEngine = React.lazy(() => import('./components/audio/audio-engine'));
+const Soundboard = React.lazy(() =>
+  import('./components/ui/soundboard').then((module) => ({ default: module.Soundboard })),
+);
+
+import {
+  type OffscreenTargetIndicatorState,
+  type SpaceshipScreenPositionState,
+  useCameraEffects,
+} from './hooks/use-camera-effects';
+import { useDebugTrigger } from './hooks/use-debug-trigger';
 import { useGameInputs } from './hooks/use-game-inputs';
 import { usePerformanceMonitor } from './hooks/use-performance-monitor';
+import { type RenderStatsSnapshot, useRenderStats } from './hooks/use-render-stats';
 import { useSolarSystemFactory } from './hooks/use-solar-system-factory';
 import { useSolarSystemSimulation } from './hooks/use-solar-system-simulation';
-import { useDebugTrigger } from './hooks/use-debug-trigger';
 import { useGameStore } from './store';
 import './app.css';
 
@@ -46,8 +56,9 @@ import './app.css';
  */
 
 function GraphicsUpdater() {
-  const scene = useThree(s => s.scene);
-  const settings = useGameStore(s => s.settings);
+  const scene = useThree((s) => s.scene);
+  const settings = useGameStore((s) => s.settings);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally recompile materials when graphics settings change
   useEffect(() => {
     scene.traverse((obj) => {
       if ((obj as Mesh).material) {
@@ -75,11 +86,12 @@ function GraphicsUpdater() {
  */
 function ShaderWarmup() {
   const { gl, scene, camera } = useThree();
-  const resetCounter = useGameStore(s => s.resetCounter);
-  const isLoadingLevel = useGameStore(s => s.isLoadingLevel);
-  const finishLoadingLevel = useGameStore(s => s.finishLoadingLevel);
-  const markShadersCompiled = useGameStore(s => s.markShadersCompiled);
+  const resetCounter = useGameStore((s) => s.resetCounter);
+  const isLoadingLevel = useGameStore((s) => s.isLoadingLevel);
+  const finishLoadingLevel = useGameStore((s) => s.finishLoadingLevel);
+  const markShadersCompiled = useGameStore((s) => s.markShadersCompiled);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally re-run shader warmup on level reset
   useEffect(() => {
     if (!isLoadingLevel) {
       return;
@@ -129,7 +141,10 @@ function ShaderWarmup() {
       } else {
         // fallback: fixed timer for browsers without compileAsync
         markShadersCompiled();
-        setTimeout(finishWithMinFloor, APP_LOADING_FALLBACK_DURATION_MS - APP_LOADING_MOUNT_DELAY_MS);
+        setTimeout(
+          finishWithMinFloor,
+          APP_LOADING_FALLBACK_DURATION_MS - APP_LOADING_MOUNT_DELAY_MS,
+        );
       }
     }, APP_LOADING_MOUNT_DELAY_MS);
 
@@ -148,13 +163,23 @@ function ShaderWarmup() {
  * handles global simulation logic like sun growth, celestial collisions,
  * and high-level mission objective checks.
  */
-export function GameLoop({ systemRef, spaceshipRef }: {
-  systemRef: React.RefObject<SystemRefData>
-  spaceshipRef: React.RefObject<Mesh | null>
+export function GameLoop({
+  systemRef,
+  spaceshipRef,
+  renderStatsRef,
+  offscreenTargetRef,
+  spaceshipScreenPositionRef,
+}: {
+  systemRef: React.RefObject<SystemRefData>;
+  spaceshipRef: React.RefObject<Mesh | null>;
+  renderStatsRef?: React.RefObject<RenderStatsSnapshot>;
+  offscreenTargetRef?: React.RefObject<OffscreenTargetIndicatorState>;
+  spaceshipScreenPositionRef?: React.RefObject<SpaceshipScreenPositionState>;
 }) {
   // Initialize simulation hooks
+  useRenderStats(renderStatsRef);
   useSolarSystemSimulation(systemRef);
-  useCameraEffects({ spaceshipRef, systemRef });
+  useCameraEffects({ spaceshipRef, systemRef, offscreenTargetRef, spaceshipScreenPositionRef });
   usePerformanceMonitor();
 
   return null;
@@ -167,20 +192,38 @@ export function GameLoop({ systemRef, spaceshipRef }: {
  * and the main Three.js canvas setup.
  */
 export default function App() {
-  const level = useGameStore(s => s.level);
-  const initLevel = useGameStore(s => s.initLevel);
-  const setTotalPlanets = useGameStore(s => s.setTotalPlanets);
-  const resetCounter = useGameStore(s => s.resetCounter);
-  const shadowsEnabled = useGameStore(s => s.settings.shadows);
-  const resolutionScale = useGameStore(s => s.settings.resolutionScale);
-  const antialiasing = useGameStore(s => s.settings.antialiasing);
-  const settings = useGameStore(s => s.settings);
-  const gameStarted = useGameStore(s => s.gameStarted);
+  const level = useGameStore((s) => s.level);
+  const initLevel = useGameStore((s) => s.initLevel);
+  const setTotalPlanets = useGameStore((s) => s.setTotalPlanets);
+  const resetCounter = useGameStore((s) => s.resetCounter);
+  const shadowsEnabled = useGameStore((s) => s.settings.shadows);
+  const resolutionScale = useGameStore((s) => s.settings.resolutionScale);
+  const antialiasing = useGameStore((s) => s.settings.antialiasing);
+  const settings = useGameStore((s) => s.settings);
+  const gameStarted = useGameStore((s) => s.gameStarted);
   const spaceshipRef = useRef<Mesh | null>(null);
+  const offscreenTargetRef = useRef<OffscreenTargetIndicatorState>({
+    visible: false,
+    normalizedDeviceX: 0,
+    normalizedDeviceY: 0,
+    angleRadians: 0,
+    distance: 0,
+    isPortal: false,
+  });
+  const spaceshipScreenPositionRef = useRef<SpaceshipScreenPositionState>({
+    visible: false,
+    normalizedDeviceX: 0,
+    normalizedDeviceY: 0,
+  });
+  const renderStatsRef = useRef<RenderStatsSnapshot>({
+    calls: 0,
+    triangles: 0,
+    geometries: 0,
+    programs: 0,
+  });
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Initialize global game inputs and debug trigger
-  useGameInputs();
+  // Initialize debug trigger
   useDebugTrigger();
 
   /**
@@ -189,7 +232,7 @@ export default function App() {
   const systemData = useSolarSystemFactory(level, resetCounter);
 
   useEffect(() => {
-    setTotalPlanets(systemData.planets.filter(p => p.isPlanet).length);
+    setTotalPlanets(systemData.planets.filter((p) => p.isPlanet).length);
   }, [systemData, setTotalPlanets]);
 
   const systemRef = useRef<SystemRefData>(systemData);
@@ -197,6 +240,10 @@ export default function App() {
     systemRef.current = systemData;
   }, [systemData]);
 
+  // Initialize global game inputs with live scene refs for closest-planet laser targeting
+  useGameInputs({ spaceshipRef, systemRef });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally re-initialize when level or resetCounter changes
   useEffect(() => {
     initLevel();
   }, [level, resetCounter, initLevel]);
@@ -213,29 +260,56 @@ export default function App() {
   }, []);
 
   if (hash === '#soundboard') {
-    return <Soundboard />;
+    return (
+      <React.Suspense fallback={null}>
+        <Soundboard />
+      </React.Suspense>
+    );
   }
 
   return (
-    <div
-      ref={containerRef}
-      className="app-container"
-    >
-      <Hud systemRef={systemRef} spaceshipRef={spaceshipRef} />
+    <div ref={containerRef} className="app-container">
+      <Hud
+        systemRef={systemRef}
+        spaceshipRef={spaceshipRef}
+        renderStatsRef={renderStatsRef}
+        spaceshipScreenPositionRef={spaceshipScreenPositionRef}
+      />
+      <OffscreenTargetIndicator offscreenTargetRef={offscreenTargetRef} />
       <StartScreen />
       <LevelLoadingScreen />
       <FinishScreen />
       <GameOverScreen />
 
       <Canvas
-        shadows={shadowsEnabled === 'advanced' ? { type: THREE.PCFShadowMap } : shadowsEnabled === 'basic' ? { type: THREE.BasicShadowMap } : false}
+        shadows={
+          shadowsEnabled === 'advanced'
+            ? { type: THREE.PCFShadowMap }
+            : shadowsEnabled === 'basic'
+              ? { type: THREE.BasicShadowMap }
+              : false
+        }
         eventSource={containerRef as React.RefObject<HTMLElement>}
-        camera={{ position: CAMERA_INITIAL_POS, fov: CAMERA_FOV }}
-        dpr={resolutionScale === 'high' ? [1, 2] : (resolutionScale === 'medium' ? 1.5 : 1)}
+        camera={{
+          position: CAMERA_INITIAL_POS,
+          fov: CAMERA_FOV,
+          near: CAMERA_NEAR,
+          far: CAMERA_FAR,
+        }}
+        onCreated={({ camera }) => {
+          // enable layer 1 so background elements, Comet Tails, and trails remain visible
+          camera.layers.enable(1);
+        }}
+        dpr={resolutionScale === 'high' ? [1, 2] : resolutionScale === 'medium' ? 1.5 : 1}
         gl={{
           antialias: antialiasing !== 'low',
           powerPreference: 'high-performance',
-          precision: resolutionScale === 'high' ? 'highp' : (resolutionScale === 'medium' ? 'mediump' : 'lowp'),
+          precision:
+            resolutionScale === 'high'
+              ? 'highp'
+              : resolutionScale === 'medium'
+                ? 'mediump'
+                : 'lowp',
           stencil: false,
           alpha: false,
         }}
@@ -245,9 +319,15 @@ export default function App() {
 
         <GraphicsUpdater />
         <ShaderWarmup />
-        <GameLoop systemRef={systemRef} spaceshipRef={spaceshipRef} />
+        <GameLoop
+          systemRef={systemRef}
+          spaceshipRef={spaceshipRef}
+          renderStatsRef={renderStatsRef}
+          offscreenTargetRef={offscreenTargetRef}
+          spaceshipScreenPositionRef={spaceshipScreenPositionRef}
+        />
 
-        {((settings.sfxEnabled || settings.musicEnabled) && gameStarted) && (
+        {(settings.sfxEnabled || settings.musicEnabled) && gameStarted && (
           <React.Suspense fallback={null}>
             <AudioEngine systemRef={systemRef} spaceshipRef={spaceshipRef} />
           </React.Suspense>
@@ -256,14 +336,17 @@ export default function App() {
         <group>
           <Sun />
           <SolarSystem systemRef={systemRef} systemData={systemData} />
-          <Portal key={`start-${resetCounter}`} type="start" initialPosition={shipParams.pos} systemRef={systemRef} />
+          <AnnihilationDebris systemRef={systemRef} />
           <Portal
-            key={`end-${resetCounter}`}
-            type="end"
+            key={`start-${resetCounter}`}
+            type="start"
+            initialPosition={shipParams.pos}
             systemRef={systemRef}
           />
+          <Portal key={`end-${resetCounter}`} type="end" systemRef={systemRef} />
           <OrbitLines systemData={systemData} />
           <TargetLines systemData={systemData} />
+          <DemoTrajectoryOverlay systemRef={systemRef} />
           <Spaceship
             key={`${level}-${resetCounter}`}
             initialPosition={shipParams.pos}
@@ -275,8 +358,6 @@ export default function App() {
           />
           <FloatingScores />
         </group>
-
-        <Minimap />
       </Canvas>
     </div>
   );

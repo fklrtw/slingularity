@@ -4,13 +4,27 @@
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(10, 10, 20, 0.98);
-  color: #fff;
+  background: var(--ui-overlay-bg);
+  color: var(--text-main);
   z-index: 10000;
   overflow-y: auto;
   padding: 1rem;
   font-family: var(--font-main), sans-serif;
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-border) var(--scrollbar-track);
+}
+
+.soundboard-container::-webkit-scrollbar {
+  width: var(--scrollbar-width);
+}
+
+.soundboard-container::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+.soundboard-container::-webkit-scrollbar-thumb {
+  background: var(--ui-border);
 }
 
 @media (min-width: 600px) {
@@ -22,37 +36,45 @@
 .soundboard-header {
   text-align: center;
   margin-bottom: 3rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: var(--ui-border-width) solid var(--ui-divider);
   padding-bottom: 2rem;
 }
 
 .soundboard-header h1 {
   font-size: 2.5rem;
   margin: 0;
-  color: rgba(0, 255, 255, 1.0);
+  color: var(--theme-primary);
+  text-shadow: var(--shadow-primary);
   text-transform: uppercase;
-  letter-spacing: 4px;
+  letter-spacing: var(--spacing-ls-wide);
 }
 
 .soundboard-header p {
-  opacity: 0.6;
+  color: var(--text-muted);
   margin-top: 0.5rem;
 }
 
 .soundboard-back-button {
   margin-top: 1.5rem;
-  background: transparent;
-  border: 1px solid rgba(0, 255, 255, 0.5);
-  color: rgba(0, 255, 255, 1.0);
+  background: var(--ui-control-bg);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--border-radius-sm);
+  color: var(--theme-primary);
   padding: 0.5rem 1.5rem;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
   font-family: inherit;
+  text-transform: uppercase;
+  letter-spacing: var(--spacing-ls-tight);
 }
 
 .soundboard-back-button:hover {
-  background: rgba(0, 255, 255, 0.1);
-  border-color: rgba(0, 255, 255, 1.0);
+  background: var(--ui-control-hover-bg);
+  border-color: var(--ui-border-strong);
+  box-shadow: var(--shadow-primary);
 }
 
 .soundboard-grid {
@@ -67,15 +89,18 @@
 }
 
 .sound-card {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--ui-bay-bg);
+  border: var(--ui-border-width) solid var(--ui-divider);
   padding: 1.2rem;
-  border-radius: 8px;
+  border-radius: var(--border-radius-sm);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   align-items: stretch;
-  transition: transform 0.2s ease, border-color 0.2s ease;
+  transition:
+    transform var(--transition-normal),
+    border-color var(--transition-normal),
+    background var(--transition-normal);
   gap: 1rem;
   width: 100%;
   box-sizing: border-box;
@@ -125,10 +150,10 @@
   position: sticky;
   top: 0;
   z-index: 10;
-  background: rgba(5, 5, 15, 0.95);
+  background: var(--ui-panel-bg);
   backdrop-filter: blur(10px);
   padding: 0.8rem;
-  border-bottom: 1px solid rgba(0, 255, 255, 0.2);
+  border-bottom: var(--ui-border-width) solid var(--ui-divider);
   margin-bottom: 1.5rem;
   box-sizing: border-box;
 }
@@ -141,10 +166,10 @@
 
 .visualizer-variant {
   position: relative;
-  border: 1px solid rgba(0, 255, 255, 0.2);
-  border-radius: 4px;
+  border: var(--ui-border-width) solid var(--ui-divider);
+  border-radius: var(--border-radius-sm);
   overflow: hidden;
-  background: #05050f;
+  background: var(--soundboard-visualizer-bg);
   height: 100px;
 }
 
@@ -160,12 +185,56 @@
   left: 8px;
   font-size: 9px;
   text-transform: uppercase;
-  letter-spacing: 1px;
-  color: rgba(0, 255, 255, 0.5);
+  letter-spacing: var(--spacing-ls-tight);
+  color: var(--ui-border);
   pointer-events: none;
-  font-family: var(--font-main), monospace;
+  font-family: var(--font-main), var(--font-mono);
 }
 
+.music-presets {
+  display: flex;
+  flex-direction: row;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+@media (min-width: 600px) {
+  .music-presets {
+    justify-content: flex-end;
+  }
+}
+
+.music-preset-button {
+  background: var(--ui-control-bg);
+  border: var(--ui-border-width) solid var(--ui-divider);
+  border-radius: var(--border-radius-sm);
+  color: var(--text-muted);
+  padding: 0.45rem 0.85rem;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: var(--spacing-ls-tight);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.music-preset-button:hover {
+  background: var(--ui-control-hover-bg);
+  border-color: var(--ui-border-strong);
+  color: var(--text-main);
+}
+
+.music-preset-button.active {
+  background: var(--theme-primary-dim);
+  border-color: var(--theme-primary);
+  color: var(--text-main);
+  box-shadow: var(--shadow-primary);
+}
 
 .music-actions {
   display: flex;
@@ -189,118 +258,123 @@
 .music-actions .play-button.btn-normal {
   background: var(--theme-primary-dim);
   border-color: var(--theme-primary);
-  color: var(--foundation-white);
+  color: var(--text-main);
 }
 
 .music-actions .play-button.btn-normal:hover {
-  background: var(--theme-primary-bright-glow);
-  box-shadow: 0 0 10px var(--theme-primary-glow);
+  background: var(--ui-control-active-bg);
+  box-shadow: var(--shadow-primary);
 }
 
 .music-actions .play-button.btn-orbit {
-  background: rgba(255, 204, 0, 0.15);
+  background: var(--soundboard-orbit-bg);
   border-color: var(--theme-sun-0);
-  color: var(--foundation-white);
+  color: var(--text-main);
 }
 
 .music-actions .play-button.btn-orbit:hover {
-  background: rgba(255, 204, 0, 0.3);
-  box-shadow: 0 0 10px rgba(255, 204, 0, 0.4);
+  background: var(--soundboard-orbit-hover-bg);
+  box-shadow: 0 0 10px var(--soundboard-orbit-glow);
 }
 
 .music-actions .play-button.btn-skip {
   background: var(--theme-warning-dim);
   border-color: var(--theme-warning);
-  color: var(--foundation-white);
+  color: var(--text-main);
 }
 
 .music-actions .play-button.btn-skip:hover {
-  background: rgba(255, 120, 0, 0.3);
-  box-shadow: 0 0 10px rgba(255, 120, 0, 0.4);
+  background: var(--soundboard-skip-bg);
+  box-shadow: 0 0 10px var(--soundboard-skip-glow);
 }
 
 .music-actions .play-button.btn-victory {
-  background: rgba(0, 255, 150, 0.15);
+  background: var(--soundboard-victory-bg);
   border-color: var(--planet-10);
-  color: var(--foundation-white);
+  color: var(--text-main);
 }
 
 .music-actions .play-button.btn-victory:hover {
-  background: rgba(0, 255, 150, 0.3);
-  box-shadow: 0 0 10px rgba(0, 255, 150, 0.4);
+  background: var(--soundboard-victory-hover-bg);
+  box-shadow: 0 0 10px var(--soundboard-victory-glow);
 }
 
 .music-actions .play-button.btn-gameover {
   background: var(--theme-danger-dim);
   border-color: var(--theme-danger);
-  color: var(--foundation-white);
+  color: var(--text-main);
 }
 
 .music-actions .play-button.btn-gameover:hover {
-  background: var(--theme-danger);
-  box-shadow: 0 0 10px var(--theme-danger-dim);
+  background: var(--ui-control-danger-hover-bg);
+  box-shadow: var(--shadow-danger);
 }
 
 .music-actions .stop-button {
-  background: rgba(255, 0, 0, 0.2);
-  border-color: #ff0000;
-  color: #fff;
+  background: var(--theme-danger-dim);
+  border-color: var(--theme-danger);
+  color: var(--text-main);
 }
 
 .music-actions .stop-button:hover {
-  background: #ff0000;
-  box-shadow: 0 0 10px rgba(255, 0, 0, 0.5);
+  background: var(--ui-control-danger-hover-bg);
+  box-shadow: var(--shadow-danger);
 }
 
 .sound-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(0, 255, 255, 0.3);
+  background: var(--ui-bay-hover-bg);
+  border-color: var(--ui-border);
 }
 
 .sound-card h3 {
   margin: 0 0 0.4rem 0;
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--text-main);
   font-size: 1.1rem;
 }
 
 .sound-description {
   font-size: 0.9rem;
-  opacity: 0.6;
+  color: var(--text-muted);
   margin-bottom: 0.5rem;
   line-height: 1.4;
   min-height: auto;
 }
 
+/* biome-ignore lint/style/noDescendingSpecificity: preserve existing CSS cascade order */
 .play-button {
-  background: rgba(0, 255, 255, 0.15);
-  border: 1px solid rgba(0, 255, 255, 0.4);
-  color: #fff;
+  background: var(--ui-control-bg);
+  border: var(--ui-border-width) solid var(--ui-border);
+  color: var(--text-main);
   padding: 0.7rem 1rem;
-  border-radius: 4px;
+  border-radius: var(--border-radius-sm);
   cursor: pointer;
   font-weight: bold;
   font-family: inherit;
-  transition: all 0.1s ease;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    transform var(--transition-fast);
   width: 100%;
 }
 
 .play-button:hover {
-  background: rgba(0, 255, 255, 0.3);
-  border-color: rgba(0, 255, 255, 0.6);
+  background: var(--ui-control-hover-bg);
+  border-color: var(--ui-border-strong);
 }
 
 .play-button:active {
   transform: scale(0.95);
-  background: rgba(0, 255, 255, 0.5);
+  background: var(--ui-control-active-bg);
 }
 
 .sound-card.continuous {
-  border-left: 4px solid rgba(255, 200, 0, 0.5);
+  border-left: 3px solid var(--soundboard-continuous-border);
 }
 
 .play-button.active {
-  background: rgba(255, 200, 0, 0.3);
-  border-color: rgba(255, 200, 0, 0.8);
+  background: var(--soundboard-continuous-bg);
+  border-color: var(--soundboard-continuous-border);
 }
 
 .slider-container {
@@ -312,16 +386,17 @@
 
 .slider-container label {
   font-size: 0.7rem;
-  opacity: 0.5;
+  color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: var(--spacing-ls-tight);
   font-family: inherit;
 }
 
 .slider-container input {
   width: 100%;
   cursor: pointer;
-  opacity: 0.8;
+  accent-color: var(--theme-primary);
+  opacity: 0.85;
 }
 
 .slider-container input:hover {

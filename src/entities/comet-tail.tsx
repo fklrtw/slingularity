@@ -1,56 +1,79 @@
 import { useFrame } from '@react-three/fiber';
-import React, { useMemo, useRef } from 'react';
-import { AdditiveBlending, Color, Matrix4, Vector3, CircleGeometry, type InstancedMesh } from 'three';
+import { useMemo, useRef } from 'react';
+import {
+  AdditiveBlending,
+  CircleGeometry,
+  Color,
+  type InstancedMesh,
+  Matrix4,
+  Vector3,
+} from 'three';
 import { APP_SUN_POS } from '../app.config';
-import { SOLAR_SYSTEM_COMET_TAIL } from './solar-system.config';
 import { useGameStore } from '../store';
+import type { CelestialBodyData } from './planet';
+import { SOLAR_SYSTEM_COMET_TAIL } from './solar-system.config';
+
+// share a single CircleGeometry across all Comet Tail instances to avoid duplicate GPU buffers
+const sharedCometTailGeometry = new CircleGeometry(1, 8);
+sharedCometTailGeometry.computeBoundingSphere();
+if (sharedCometTailGeometry.boundingSphere) {
+  sharedCometTailGeometry.boundingSphere.radius = 10000;
+}
+
+const zeroScaleMatrix = new Matrix4().makeScale(0, 0, 0);
 
 interface CometTailProps {
-  cometPosition: Vector3
-  cometVelocity: Vector3
-  cometRadius: number
-  isAnnihilated: boolean
-  color: Color
+  cometPosition: Vector3;
+  cometVelocity: Vector3;
+  cometRadius: number;
+  isAnnihilated: boolean;
+  color: Color;
+  /** optional body reference used to read isDormant non-reactively inside useFrame */
+  comet?: CelestialBodyData;
 }
 
 /**
  * CometTail component
  *
- * Renders a dynamic tail that follows the comet, spreads out, fades,
- * and is pushed away from the sun by "solar wind".
- * Moves to layer 1 to be invisible on the minimap.
+ * Renders a dynamic tail that follows the Comet, spreads out, fades,
+ * and is pushed away from the sun by solar wind.
+ * Renders on layer 1 alongside visual effects.
+ * @param props - Comet kinematics, radius, annihilation flag, tail color, and optional body reference
  */
-export function CometTail({ cometPosition, cometVelocity, cometRadius, isAnnihilated, color }: CometTailProps) {
+export function CometTail({
+  cometPosition,
+  cometVelocity,
+  cometRadius,
+  isAnnihilated,
+  color,
+  comet,
+}: CometTailProps) {
   const count = SOLAR_SYSTEM_COMET_TAIL.length;
   const meshRef = useRef<InstancedMesh>(null);
-  const sunStatus = useGameStore(s => s.sunStatus);
+  const sunStatus = useGameStore((state) => state.sunStatus);
 
-  // History of segments stored in a ref for performance
-  const segmentsRef = useRef(Array.from({ length: count }, () => ({
-    position: new Vector3().copy(cometPosition),
-    velocity: new Vector3(),
-    scale: 1,
-    alpha: 0,
-    active: false,
-  })));
+  // history of segments stored in a ref for performance
+  const segmentsRef = useRef(
+    Array.from({ length: count }, () => ({
+      position: new Vector3().copy(cometPosition),
+      velocity: new Vector3(),
+      scale: 1,
+      alpha: 0,
+      active: false,
+    })),
+  );
 
   const headRef = useRef(0);
   const lastUpdateRef = useRef(0);
-  const sharedCircleGeo = useMemo(() => {
-    const geo = new CircleGeometry(1, 8);
-    geo.computeBoundingSphere();
-    if (geo.boundingSphere) {
-      geo.boundingSphere.radius = 10000;
-    }
-    return geo;
-  }, []);
+  const wasActiveRef = useRef(false);
 
-  const _matrix = useMemo(() => new Matrix4(), []);
-  const _color = useMemo(() => new Color(), []);
-  const _v1 = useMemo(() => new Vector3(), []);
+  const scratchMatrix = useMemo(() => new Matrix4(), []);
+  const scratchColor = useMemo(() => new Color(), []);
+  const scratchVector = useMemo(() => new Vector3(), []);
 
   useFrame((state, delta) => {
-    if (!meshRef.current) {
+    const instancedMesh = meshRef.current;
+    if (!instancedMesh) {
       return;
     }
 
@@ -58,7 +81,7 @@ export function CometTail({ cometPosition, cometVelocity, cometRadius, isAnnihil
     const dt = Math.min(delta, 0.1);
     const segments = segmentsRef.current;
 
-    // Adjust wind speed based on sun status
+    // adjust wind speed based on sun status
     let windSpeed = SOLAR_SYSTEM_COMET_TAIL.windSpeed;
     if (sunStatus === 'supernova_expanding' || sunStatus === 'supernova_flash') {
       windSpeed *= 3.0;
@@ -66,82 +89,94 @@ export function CometTail({ cometPosition, cometVelocity, cometRadius, isAnnihil
       windSpeed *= 0.1;
     }
 
-    // 1. Update existing segments
+    // update existing active segments
     let anyActive = false;
-    for (let i = 0; i < count; i++) {
-      const seg = segments[i];
-      if (!seg.active) {
+    for (let index = 0; index < count; index++) {
+      const segment = segments[index];
+      if (!segment.active) {
         continue;
       }
 
       anyActive = true;
 
-      // Inherit initial momentum (with decay)
-      seg.position.add(_v1.copy(seg.velocity).multiplyScalar(dt));
-      seg.velocity.multiplyScalar(Math.max(0, 1.0 - dt * 3.0));
+      // inherit initial momentum with decay
+      segment.position.add(scratchVector.copy(segment.velocity).multiplyScalar(dt));
+      segment.velocity.multiplyScalar(Math.max(0, 1.0 - dt * 3.0));
 
-      // Move away from sun (solar wind force)
-      _v1.subVectors(seg.position, APP_SUN_POS).normalize();
-      seg.position.add(_v1.multiplyScalar(windSpeed * dt));
+      // push away from sun via solar wind force
+      scratchVector.subVectors(segment.position, APP_SUN_POS).normalize();
+      segment.position.add(scratchVector.multiplyScalar(windSpeed * dt));
 
-      // Spread out
-      seg.scale += SOLAR_SYSTEM_COMET_TAIL.spreadRate * dt * 10.0;
+      // spread out and fade with age
+      segment.scale += SOLAR_SYSTEM_COMET_TAIL.spreadRate * dt * 10.0;
+      segment.alpha -= dt * 1.5;
 
-      // Fade out based on age
-      seg.alpha -= dt * 1.5;
-
-      if (seg.alpha <= 0) {
-        seg.active = false;
+      if (segment.alpha <= 0) {
+        segment.active = false;
       }
     }
 
-    // 2. Add new segment at comet position (ring buffer)
-    if (!isAnnihilated && time - lastUpdateRef.current > 0.012) {
-      const idx = headRef.current;
-      const newSeg = segments[idx];
+    // spawn a new segment at the Comet position using the ring buffer
+    if (!isAnnihilated && !comet?.isDormant && time - lastUpdateRef.current > 0.012) {
+      const spawnIndex = headRef.current;
+      const newSegment = segments[spawnIndex];
 
-      newSeg.position.copy(cometPosition);
-      newSeg.velocity.copy(cometVelocity).multiplyScalar(SOLAR_SYSTEM_COMET_TAIL.momentumFactor);
+      newSegment.position.copy(cometPosition);
+      newSegment.velocity
+        .copy(cometVelocity)
+        .multiplyScalar(SOLAR_SYSTEM_COMET_TAIL.momentumFactor);
 
-      newSeg.scale = 1.0;
-      newSeg.alpha = 1.0;
-      newSeg.active = true;
+      newSegment.scale = 1.0;
+      newSegment.alpha = 1.0;
+      newSegment.active = true;
 
-      headRef.current = (idx + 1) % count;
+      headRef.current = (spawnIndex + 1) % count;
       lastUpdateRef.current = time;
       anyActive = true;
     }
 
-    // 3. Update InstancedMesh
-    for (let i = 0; i < count; i++) {
-      const seg = segments[i];
-      if (seg.active) {
-        const s = cometRadius * SOLAR_SYSTEM_COMET_TAIL.startWidth * seg.scale;
-        _matrix.makeTranslation(seg.position.x, seg.position.y, seg.position.z);
-        _matrix.scale(_v1.set(s, s, s));
-        meshRef.current.setMatrixAt(i, _matrix);
+    // early-out completely when idle so inactive Comet Tails do zero GPU uploads
+    if (!anyActive) {
+      if (wasActiveRef.current) {
+        for (let index = 0; index < count; index++) {
+          instancedMesh.setMatrixAt(index, zeroScaleMatrix);
+        }
+        instancedMesh.instanceMatrix.needsUpdate = true;
+        wasActiveRef.current = false;
+      }
+      instancedMesh.visible = false;
+      return;
+    }
 
-        meshRef.current.setColorAt(i, _color.copy(color).multiplyScalar(seg.alpha * SOLAR_SYSTEM_COMET_TAIL.opacity));
+    // update active segment matrices and colors
+    for (let index = 0; index < count; index++) {
+      const segment = segments[index];
+      if (segment.active) {
+        const segmentScale = cometRadius * SOLAR_SYSTEM_COMET_TAIL.startWidth * segment.scale;
+        scratchMatrix.makeTranslation(segment.position.x, segment.position.y, segment.position.z);
+        scratchMatrix.scale(scratchVector.set(segmentScale, segmentScale, segmentScale));
+        instancedMesh.setMatrixAt(index, scratchMatrix);
+
+        instancedMesh.setColorAt(
+          index,
+          scratchColor.copy(color).multiplyScalar(segment.alpha * SOLAR_SYSTEM_COMET_TAIL.opacity),
+        );
       } else {
-        _matrix.makeScale(0, 0, 0);
-        meshRef.current.setMatrixAt(i, _matrix);
+        instancedMesh.setMatrixAt(index, zeroScaleMatrix);
       }
     }
 
-    meshRef.current.instanceMatrix.needsUpdate = true;
-    if (meshRef.current.instanceColor) {
-      meshRef.current.instanceColor.needsUpdate = true;
+    instancedMesh.instanceMatrix.needsUpdate = true;
+    if (instancedMesh.instanceColor) {
+      instancedMesh.instanceColor.needsUpdate = true;
     }
 
-    meshRef.current.visible = anyActive;
+    instancedMesh.visible = true;
+    wasActiveRef.current = true;
   });
 
   return (
-    <instancedMesh
-      ref={meshRef}
-      args={[sharedCircleGeo, undefined, count]}
-      layers={1}
-    >
+    <instancedMesh ref={meshRef} args={[sharedCometTailGeometry, undefined, count]} layers={1}>
       <meshBasicMaterial
         transparent
         blending={AdditiveBlending}

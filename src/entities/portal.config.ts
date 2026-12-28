@@ -1,8 +1,8 @@
 /**
- * Radial offset from the last planet's orbit to place the portal
+ * Radial offset beyond the outermost planet's Atmosphere edge to place the target portal
  * Unit: game units. Constraints: must be positive.
  */
-export const PORTALS_PORTAL_DIST_OFFSET = 60.0;
+export const PORTALS_PORTAL_DIST_OFFSET = 25.0;
 /**
  * Visual radius of the portal entity
  * Unit: game units. Constraints: must be positive.

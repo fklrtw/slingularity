@@ -1,12 +1,16 @@
-import { render, act, type RenderResult } from '@testing-library/react';
-import React from 'react';
+import { act, type RenderResult, render } from '@testing-library/react';
+import type React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { Effects } from './effects';
 import { useGameStore } from '../../store';
+import { Effects } from './effects';
 
 // mock postprocessing
 vi.mock('@react-three/postprocessing', () => ({
-  EffectComposer: ({ children, enabled }: { children: React.ReactNode, enabled?: boolean }) => <div data-testid="effect-composer" data-enabled={enabled}>{children}</div>,
+  EffectComposer: ({ children, enabled }: { children: React.ReactNode; enabled?: boolean }) => (
+    <div data-testid="effect-composer" data-enabled={enabled}>
+      {children}
+    </div>
+  ),
   Bloom: () => <div data-testid="bloom" />,
 }));
 

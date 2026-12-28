@@ -5,8 +5,8 @@ import { useAudioEffects } from '../../hooks/use-audio-effects';
 import { useProceduralMusic } from '../../hooks/use-procedural-music';
 
 interface AudioEngineProps {
-  systemRef: React.RefObject<SystemRefData>
-  spaceshipRef: React.RefObject<Mesh | null>
+  systemRef: React.RefObject<SystemRefData>;
+  spaceshipRef: React.RefObject<Mesh | null>;
 }
 
 /**

@@ -1,11 +1,12 @@
 import { useFrame } from '@react-three/fiber';
+import type { Scale } from 'chroma-js';
 import type React from 'react';
 import { useRef } from 'react';
 import type { MeshBasicMaterial } from 'three';
-import { Color, type Mesh, type PointLight, ShaderMaterial, MathUtils } from 'three';
-import { SUN_CORE_SIZE, SUN_LIGHT, SUN_GLOW_LAYERS } from '../entities/sun.config';
+import { Color, MathUtils, type Mesh, type PointLight, ShaderMaterial } from 'three';
+import { APP_SUN_POS } from '../app.config';
+import { SUN_CORE_SIZE, SUN_GLOW_LAYERS, SUN_LIGHT } from '../entities/sun.config';
 import { useGameStore } from '../store';
-import type { Scale } from 'chroma-js';
 
 /**
  * Returns the color of the sun based on its expansion percentage (0-100)
@@ -18,10 +19,10 @@ export function getSunColor(percent: number, sunColorScale: Scale): string {
  * Properties for the useSunEffects hook.
  */
 export interface UseSunEffectsProps {
-  lightRef: React.RefObject<PointLight | null>
-  coreRef: React.RefObject<Mesh | null>
-  glowRefs: React.RefObject<(Mesh | null)[]>
-  sunColorScale: Scale
+  lightRef: React.RefObject<PointLight | null>;
+  coreRef: React.RefObject<Mesh | null>;
+  glowRefs: React.RefObject<(Mesh | null)[]>;
+  sunColorScale: Scale;
 }
 
 /**
@@ -32,24 +33,26 @@ export interface UseSunEffectsProps {
  * color transitions.
  * @param props - hook properties including geometry refs and color scale
  */
-export function useSunEffects({
-  lightRef,
-  coreRef,
-  glowRefs,
-  sunColorScale,
-}: UseSunEffectsProps) {
+export function useSunEffects({ lightRef, coreRef, glowRefs, sunColorScale }: UseSunEffectsProps) {
   const visualRadiusRef = useRef<number>(0);
-  const resetCounter = useGameStore(s => s.resetCounter);
+  const resetCounter = useGameStore((s) => s.resetCounter);
   const prevResetCounterRef = useRef(resetCounter);
 
-  useFrame((state, delta) => {
+  useFrame((_state, delta) => {
     // pause sun visuals if menu is open
     if (useGameStore.getState().settingsMenuOpen || useGameStore.getState().creditsMenuOpen) {
       return;
     }
 
     // Access store directly to avoid re-renders
-    const { sunRadius, lastPlanetDist, sunRemnant, sunStatus } = useGameStore.getState();
+    const {
+      sunRadius,
+      lastPlanetDist,
+      sunRemnant,
+      sunStatus,
+      portalPosition,
+      isPortalInitialized,
+    } = useGameStore.getState();
 
     // Reset visual radius instantly on level change or game reset
     if (resetCounter !== prevResetCounterRef.current) {
@@ -70,10 +73,18 @@ export function useSunEffects({
 
     if (visualRadiusRef.current === 0) {
       visualRadiusRef.current = targetRadius;
-    } else if (sunStatus === 'collapsing' || sunStatus === 'remnant' || sunStatus === 'supernova_flash') {
+    } else if (
+      sunStatus === 'collapsing' ||
+      sunStatus === 'remnant' ||
+      sunStatus === 'supernova_flash'
+    ) {
       const isSupernova = sunStatus === 'supernova_flash';
-      const lerpSpeed = isSupernova ? 15.0 : (sunStatus === 'remnant' ? 5.0 : 15.0);
-      visualRadiusRef.current = MathUtils.lerp(visualRadiusRef.current, targetRadius, delta * lerpSpeed);
+      const lerpSpeed = isSupernova ? 15.0 : sunStatus === 'remnant' ? 5.0 : 15.0;
+      visualRadiusRef.current = MathUtils.lerp(
+        visualRadiusRef.current,
+        targetRadius,
+        delta * lerpSpeed,
+      );
     } else {
       // Direct sync for expansion phases to prevent visual lag
       visualRadiusRef.current = targetRadius;
@@ -81,8 +92,11 @@ export function useSunEffects({
 
     const displayRadius = visualRadiusRef.current;
 
-    // calculate current sun color based on expansion percentage
-    const percent = Math.min(100, (sunRadius / lastPlanetDist) * 100);
+    // scale sun color against the portal's live distance from the sun when initialized
+    const livePortalDistance =
+      isPortalInitialized && portalPosition ? portalPosition.distanceTo(APP_SUN_POS) : 0;
+    const effectivePortalDistance = livePortalDistance > 0 ? livePortalDistance : lastPlanetDist;
+    const percent = Math.min(100, (sunRadius / effectivePortalDistance) * 100);
     let colorHex = getSunColor(percent, sunColorScale);
 
     if (sunStatus === 'supernova_flash') {

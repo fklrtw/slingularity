@@ -1,22 +1,31 @@
-import React from 'react';
 import { render } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { FloatingScores } from './floating-scores';
-import { useGameStore, type GameState } from '../../store';
+import React from 'react';
 import { Vector3 } from 'three';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { type GameState, useGameStore } from '../../store';
+import { FloatingScores } from './floating-scores';
 
 // Mock @react-three/drei
 vi.mock('@react-three/drei', () => ({
-  Text: React.forwardRef((props: { visible?: boolean, position?: [number, number, number], children?: React.ReactNode }, ref: React.ForwardedRef<{ fillOpacity: number }>) => {
-    if (ref) {
-      if (typeof ref === 'function') {
-        ref({ fillOpacity: 1 });
-      } else {
-        ref.current = { fillOpacity: 1 };
+  Text: React.forwardRef(
+    (
+      props: { visible?: boolean; position?: [number, number, number]; children?: React.ReactNode },
+      ref: React.ForwardedRef<{ fillOpacity: number }>,
+    ) => {
+      if (ref) {
+        if (typeof ref === 'function') {
+          ref({ fillOpacity: 1 });
+        } else {
+          ref.current = { fillOpacity: 1 };
+        }
       }
-    }
-    return <div data-testid="drei-text" data-visible={props.visible} data-position={props.position}>{props.children}</div>;
-  })
+      return (
+        <div data-testid="drei-text" data-visible={props.visible} data-position={props.position}>
+          {props.children}
+        </div>
+      );
+    },
+  ),
 }));
 
 // Mock Store
@@ -26,13 +35,13 @@ vi.mock('../../store', () => ({
 
 // Mock Hooks
 vi.mock('../../hooks/use-theme-colors', () => ({
-  useThemeColors: () => ({ themePrimary: '#ff0000', themeHighlight: '#00ff00' })
+  useThemeColors: () => ({ themePrimary: '#ff0000', themeHighlight: '#00ff00' }),
 }));
 
 vi.mock('../../hooks/use-floating-score-effects', () => ({
   useFloatingScoreEffects: () => {
     // Just a mock that simulates the effect without useFrame
-  }
+  },
 }));
 
 describe('FloatingScores Component', () => {
@@ -62,7 +71,7 @@ describe('FloatingScores Component', () => {
   it('should render floating scores correctly', () => {
     const scores = [
       { id: 1, value: 100, position: new Vector3(0, 0, 0), startTime: 0, multiplier: 2 },
-      { id: 2, value: 50, position: new Vector3(10, 0, 0), startTime: 0, multiplier: 0 }
+      { id: 2, value: 50, position: new Vector3(10, 0, 0), startTime: 0, multiplier: 0 },
     ];
 
     vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) => {

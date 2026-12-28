@@ -1,53 +1,500 @@
 import { useFrame } from '@react-three/fiber';
-import { useRef } from 'react';
-import type React from 'react';
+import { useEffect, useRef } from 'react';
+import { type BufferGeometry, Color } from 'three';
+import type { CelestialBodyData } from '../entities/planet';
+import {
+  PLANETS_ORBIT_LINE_FADE_DURATION_SECONDS,
+  PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO,
+  PLANETS_ORBIT_LINE_INTERSTELLAR_FADE_DURATION_SECONDS,
+  PLANETS_ORBIT_LINE_SEGMENTS,
+} from '../entities/planet.config';
 import type { SystemRefData } from '../entities/solar-system';
 import { useGameStore } from '../store';
 
+// buffer element strides for merged orbit geometry attributes
+const POSITION_STRIDE = 3;
+const COLOR_STRIDE = 4;
+
+// reusable color scratchpad to avoid allocations while building vertex color buffers
+const scratchColor = new Color();
+
 /**
- * Properties for the useOrbitLinesEffects hook.
+ * Computes a smoothstep fade factor near both open ends of a hyperbolic trajectory
+ *
+ * Returns 0 at progress 0 and 1, rises smoothly across edgeFadeRatio, and stays 1 in the interior.
+ * @param progress - Normalized position along the hyperbolic curve in range [0, 1]
+ * @param edgeFadeRatio - Fraction of the curve faded smoothly at each open end
  */
-export interface UseOrbitLinesEffectsProps {
-  systemData: SystemRefData
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  lineRefs: React.RefObject<(any | null)[]>
+export function computeInterstellarEdgeFade(
+  progress: number,
+  edgeFadeRatio: number = PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO,
+): number {
+  if (edgeFadeRatio <= 0) {
+    return 1;
+  }
+  const distanceFromEdge = Math.min(progress, 1 - progress);
+  if (distanceFromEdge >= edgeFadeRatio) {
+    return 1;
+  }
+  if (distanceFromEdge <= 0) {
+    return 0;
+  }
+  // apply cubic smoothstep easing for a soft visual falloff
+  const normalized = distanceFromEdge / edgeFadeRatio;
+  return normalized * normalized * (3 - 2 * normalized);
 }
 
 /**
- * Manages the visibility and spatial synchronization of planetary orbital paths
- *
- * It monitors the annihilation state of planets and hides their corresponding
- * orbit lines when they are removed from the system.
- * @param props - hook properties including system data and line refs
+ * Pre-allocated buffers supporting a single merged dashed LineSegments draw call for all orbits
  */
-export function useOrbitLinesEffects({ systemData, lineRefs }: UseOrbitLinesEffectsProps) {
-  const resetCounter = useGameStore(s => s.resetCounter);
+export interface OrbitLinesBufferData {
+  /** Planet indices corresponding to each contiguous orbit block in the source arrays */
+  planetIndices: number[];
+  /** Number of line-segment vertices stored per orbit (segmentsPerOrbit * 2) */
+  verticesPerOrbit: number;
+  /** Number of line segments approximating each orbit or open hyperbolic trajectory */
+  segmentsPerOrbit: number;
+  /** Fallback CSS color string used when a body has no explicit color */
+  defaultColor: Color | string;
+  /** Immutable per-level source positions for all orbits */
+  sourcePositions: Float32Array;
+  /** Immutable per-level source RGBA vertex colors for all orbits (length totalVertexCount * 4) */
+  sourceColors: Float32Array;
+  /** Immutable per-level cumulative arc-length distances for dashed rendering */
+  sourceLineDistances: Float32Array;
+  /** Mutable compacted position buffer bound to the GPU BufferGeometry */
+  positions: Float32Array;
+  /** Mutable compacted RGBA vertex color buffer bound to the GPU BufferGeometry (length totalVertexCount * 4) */
+  colors: Float32Array;
+  /** Mutable compacted lineDistance buffer bound to the GPU BufferGeometry */
+  lineDistances: Float32Array;
+  /** Total vertex count across all orbits before any planet is Annihilated */
+  initialVertexCount: number;
+}
 
-  const frameCountRef = useRef(0);
+/**
+ * Properties for the useOrbitLinesEffects hook
+ */
+export interface UseOrbitLinesEffectsProps {
+  /** System data containing the current level reset counter */
+  systemData: SystemRefData;
+  /** Pre-allocated merged orbit buffer data, or null while awaiting level sync */
+  bufferData: OrbitLinesBufferData | null;
+  /** Single BufferGeometry instance receiving compacted active orbit slices */
+  geometry: BufferGeometry | null;
+}
 
-  useFrame(() => {
-    frameCountRef.current++;
-    if (frameCountRef.current % 4 !== 0) {
-      return; // ~15Hz
+/**
+ * Writes line-segment vertices for a single orbit slot into pre-allocated typed arrays
+ *
+ * Samples closed ellipses for bound bodies and open hyperbolic branches across
+ * [-hyperbolicBound, +hyperbolicBound] for interstellar Comets, mutating buffers in place.
+ * @param planet - Celestial body whose trajectory is written
+ * @param orbitSlot - Contiguous slot index within the merged arrays
+ * @param segmentsPerOrbit - Number of line segments approximating the trajectory
+ * @param defaultColor - Fallback color when the body omits an explicit color
+ * @param sourcePositions - Pre-allocated Float32Array storing XYZ segment vertices
+ * @param sourceColors - Pre-allocated Float32Array storing RGBA vertex colors
+ * @param sourceLineDistances - Pre-allocated Float32Array storing cumulative arc distances
+ */
+function writeOrbitVerticesToBuffers(
+  planet: CelestialBodyData,
+  orbitSlot: number,
+  segmentsPerOrbit: number,
+  defaultColor: Color | string,
+  sourcePositions: Float32Array,
+  sourceColors: Float32Array,
+  sourceLineDistances: Float32Array,
+): void {
+  const semiMajorAxis = planet.semiMajorAxis || 0;
+  const semiMinorAxis = planet.semiMinorAxis || 0;
+  const focusOffset = planet.focusOffset || 0;
+  const orbitRotation = planet.orbitRotation ?? 0;
+  const cosRotation = Math.cos(orbitRotation);
+  const sinRotation = Math.sin(orbitRotation);
+  const isInterstellar = planet.isInterstellar === true;
+  const hyperbolicBound = planet.hyperbolicBound ?? 2.0;
+
+  scratchColor.set(planet.color || defaultColor);
+  const redChannel = scratchColor.r;
+  const greenChannel = scratchColor.g;
+  const blueChannel = scratchColor.b;
+
+  const verticesPerOrbit = segmentsPerOrbit * 2;
+  const baseVertexOffset = orbitSlot * verticesPerOrbit;
+  let cumulativeDistance = 0;
+
+  // compute starting point: -hyperbolicBound for open hyperbolas, angle 0 for closed ellipses
+  const initialLocalX = isInterstellar
+    ? focusOffset - Math.cosh(-hyperbolicBound) * semiMajorAxis
+    : semiMajorAxis - focusOffset;
+  const initialLocalY = isInterstellar ? Math.sinh(-hyperbolicBound) * semiMinorAxis : 0;
+  let previousX = initialLocalX * cosRotation - initialLocalY * sinRotation;
+  let previousY = initialLocalX * sinRotation + initialLocalY * cosRotation;
+
+  for (let segmentIndex = 0; segmentIndex < segmentsPerOrbit; segmentIndex++) {
+    const startProgress = segmentIndex / segmentsPerOrbit;
+    const endProgress = (segmentIndex + 1) / segmentsPerOrbit;
+    let localX: number;
+    let localY: number;
+
+    if (isInterstellar) {
+      const anomaly = -hyperbolicBound + endProgress * hyperbolicBound * 2;
+      localX = focusOffset - Math.cosh(anomaly) * semiMajorAxis;
+      localY = Math.sinh(anomaly) * semiMinorAxis;
+    } else {
+      const endAngle = endProgress * Math.PI * 2;
+      localX = Math.cos(endAngle) * semiMajorAxis - focusOffset;
+      localY = Math.sin(endAngle) * semiMinorAxis;
     }
 
-    if (!systemData || systemData.counter !== resetCounter) {
+    const currentX = localX * cosRotation - localY * sinRotation;
+    const currentY = localX * sinRotation + localY * cosRotation;
+
+    const deltaX = currentX - previousX;
+    const deltaY = currentY - previousY;
+    const nextCumulativeDistance =
+      cumulativeDistance + Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+
+    const startVertexIndex = baseVertexOffset + segmentIndex * 2;
+    const startPositionIndex = startVertexIndex * POSITION_STRIDE;
+    const startColorIndex = startVertexIndex * COLOR_STRIDE;
+    const endVertexIndex = startVertexIndex + 1;
+    const endPositionIndex = endVertexIndex * POSITION_STRIDE;
+    const endColorIndex = endVertexIndex * COLOR_STRIDE;
+
+    // bake spatial endpoint fade into alpha for open interstellar hyperbolic trajectories
+    const startAlpha = isInterstellar ? computeInterstellarEdgeFade(startProgress) : 1;
+    const endAlpha = isInterstellar ? computeInterstellarEdgeFade(endProgress) : 1;
+
+    // write segment start vertex
+    sourcePositions[startPositionIndex] = previousX;
+    sourcePositions[startPositionIndex + 1] = previousY;
+    sourcePositions[startPositionIndex + 2] = 0;
+    sourceColors[startColorIndex] = redChannel;
+    sourceColors[startColorIndex + 1] = greenChannel;
+    sourceColors[startColorIndex + 2] = blueChannel;
+    sourceColors[startColorIndex + 3] = startAlpha;
+    sourceLineDistances[startVertexIndex] = cumulativeDistance;
+
+    // write segment end vertex
+    sourcePositions[endPositionIndex] = currentX;
+    sourcePositions[endPositionIndex + 1] = currentY;
+    sourcePositions[endPositionIndex + 2] = 0;
+    sourceColors[endColorIndex] = redChannel;
+    sourceColors[endColorIndex + 1] = greenChannel;
+    sourceColors[endColorIndex + 2] = blueChannel;
+    sourceColors[endColorIndex + 3] = endAlpha;
+    sourceLineDistances[endVertexIndex] = nextCumulativeDistance;
+
+    previousX = currentX;
+    previousY = currentY;
+    cumulativeDistance = nextCumulativeDistance;
+  }
+}
+
+/**
+ * Builds pre-allocated merged LineSegments buffers for all non-sun celestial body orbits
+ *
+ * Stores immutable source arrays alongside active GPU buffers so annihilated orbits
+ * can be compacted out in place without reallocating typed arrays.
+ * @param planets - Celestial body definitions for the current level
+ * @param defaultColor - Fallback CSS color string used when a body has no explicit color
+ * @param segmentsPerOrbit - Number of line segments approximating each ellipse
+ */
+export function buildOrbitLinesBufferData(
+  planets: CelestialBodyData[],
+  defaultColor: Color | string,
+  segmentsPerOrbit: number = PLANETS_ORBIT_LINE_SEGMENTS,
+): OrbitLinesBufferData {
+  const planetIndices: number[] = [];
+  for (let index = 0; index < planets.length; index++) {
+    if (!planets[index].isSun) {
+      planetIndices.push(index);
+    }
+  }
+
+  const orbitCount = planetIndices.length;
+  const verticesPerOrbit = segmentsPerOrbit * 2;
+  const totalVertexCount = orbitCount * verticesPerOrbit;
+
+  const sourcePositions = new Float32Array(totalVertexCount * POSITION_STRIDE);
+  const sourceColors = new Float32Array(totalVertexCount * COLOR_STRIDE);
+  const sourceLineDistances = new Float32Array(totalVertexCount);
+
+  for (let orbitSlot = 0; orbitSlot < orbitCount; orbitSlot++) {
+    writeOrbitVerticesToBuffers(
+      planets[planetIndices[orbitSlot]],
+      orbitSlot,
+      segmentsPerOrbit,
+      defaultColor,
+      sourcePositions,
+      sourceColors,
+      sourceLineDistances,
+    );
+  }
+
+  // initialize active GPU buffers with the full set of orbits
+  const positions = new Float32Array(sourcePositions);
+  const colors = new Float32Array(sourceColors);
+  const lineDistances = new Float32Array(sourceLineDistances);
+
+  return {
+    planetIndices,
+    verticesPerOrbit,
+    segmentsPerOrbit,
+    defaultColor,
+    sourcePositions,
+    sourceColors,
+    sourceLineDistances,
+    positions,
+    colors,
+    lineDistances,
+    initialVertexCount: totalVertexCount,
+  };
+}
+
+/**
+ * Compacts all non-annihilated and non-dormant orbit slices into the pre-allocated active buffers
+ *
+ * Reuses the existing Float32Array instances in place to avoid garbage collection pressure.
+ * @param bufferData - Pre-allocated source and active merged orbit buffers
+ * @param annihilatedPlanets - Set of planet indices whose orbits must be excluded
+ * @param planets - Optional celestial body array used to exclude dormant interstellar Comets
+ * @param orbitFadeFactors - Optional per-slot temporal fade multipliers in range [0, 1]
+ */
+export function rebuildActiveOrbitLinesBuffer(
+  bufferData: OrbitLinesBufferData,
+  annihilatedPlanets: Set<number>,
+  planets?: CelestialBodyData[],
+  orbitFadeFactors?: Float32Array | null,
+): number {
+  const {
+    planetIndices,
+    verticesPerOrbit,
+    sourcePositions,
+    sourceColors,
+    sourceLineDistances,
+    positions,
+    colors,
+    lineDistances,
+  } = bufferData;
+  const positionFloatsPerOrbit = verticesPerOrbit * POSITION_STRIDE;
+  const colorFloatsPerOrbit = verticesPerOrbit * COLOR_STRIDE;
+  let activeOrbitCount = 0;
+
+  for (let orbitSlot = 0; orbitSlot < planetIndices.length; orbitSlot++) {
+    const planetIndex = planetIndices[orbitSlot];
+    const fadeFactor = orbitFadeFactors ? orbitFadeFactors[orbitSlot] : 1;
+    // when fade factors are tracked, keep Annihilated or dormant orbits drawn until fully faded out
+    const isExcluded = orbitFadeFactors
+      ? fadeFactor <= 0
+      : annihilatedPlanets.has(planetIndex) || planets?.[planetIndex]?.isDormant === true;
+    if (isExcluded) {
+      continue;
+    }
+
+    const sourcePositionStart = orbitSlot * positionFloatsPerOrbit;
+    const targetPositionStart = activeOrbitCount * positionFloatsPerOrbit;
+    positions.set(
+      sourcePositions.subarray(sourcePositionStart, sourcePositionStart + positionFloatsPerOrbit),
+      targetPositionStart,
+    );
+
+    const sourceColorStart = orbitSlot * colorFloatsPerOrbit;
+    const targetColorStart = activeOrbitCount * colorFloatsPerOrbit;
+    if (fadeFactor >= 1) {
+      // bulk copy from immutable source when fully visible
+      colors.set(
+        sourceColors.subarray(sourceColorStart, sourceColorStart + colorFloatsPerOrbit),
+        targetColorStart,
+      );
+    } else {
+      // multiply alpha in place on the active buffer without mutating sourceColors
+      for (let vertexIndex = 0; vertexIndex < verticesPerOrbit; vertexIndex++) {
+        const sourceOffset = sourceColorStart + vertexIndex * COLOR_STRIDE;
+        const targetOffset = targetColorStart + vertexIndex * COLOR_STRIDE;
+        colors[targetOffset] = sourceColors[sourceOffset];
+        colors[targetOffset + 1] = sourceColors[sourceOffset + 1];
+        colors[targetOffset + 2] = sourceColors[sourceOffset + 2];
+        colors[targetOffset + 3] = sourceColors[sourceOffset + 3] * fadeFactor;
+      }
+    }
+
+    const sourceDistanceStart = orbitSlot * verticesPerOrbit;
+    const targetDistanceStart = activeOrbitCount * verticesPerOrbit;
+    lineDistances.set(
+      sourceLineDistances.subarray(sourceDistanceStart, sourceDistanceStart + verticesPerOrbit),
+      targetDistanceStart,
+    );
+
+    activeOrbitCount++;
+  }
+
+  return activeOrbitCount * verticesPerOrbit;
+}
+
+/**
+ * Synchronizes the merged orbit lines BufferGeometry with annihilated planet state at ~15 Hz
+ *
+ * Skips buffer compaction entirely when the annihilatedPlanets Set reference has not changed.
+ * @param props - Hook properties containing system data, pre-allocated buffers, and geometry
+ */
+export function useOrbitLinesEffects({
+  systemData,
+  bufferData,
+  geometry,
+}: UseOrbitLinesEffectsProps) {
+  const resetCounter = useGameStore((state) => state.resetCounter);
+  const frameCountRef = useRef(0);
+  const lastAnnihilatedSetRef = useRef<Set<number> | null>(null);
+  const lastOrbitVersionsRef = useRef<Int32Array | null>(null);
+  const lastDormantFlagsRef = useRef<Int32Array | null>(null);
+  const orbitFadeFactorsRef = useRef<Float32Array | null>(null);
+  const accumulatedDeltaRef = useRef(0);
+
+  // clear cached references and pre-allocate per-slot tracking arrays when buffers mount
+  useEffect(() => {
+    lastAnnihilatedSetRef.current = null;
+    accumulatedDeltaRef.current = 0;
+    if (bufferData) {
+      const orbitCount = bufferData.planetIndices.length;
+      const orbitVersions = new Int32Array(orbitCount);
+      const dormantFlags = new Int32Array(orbitCount);
+      const orbitFadeFactors = new Float32Array(orbitCount);
+      const planets = systemData?.planets;
+      if (planets) {
+        for (let orbitSlot = 0; orbitSlot < orbitCount; orbitSlot++) {
+          const planet = planets[bufferData.planetIndices[orbitSlot]];
+          orbitVersions[orbitSlot] = planet?.orbitVersion ?? 0;
+          dormantFlags[orbitSlot] = planet?.isDormant ? 1 : 0;
+          // start dormant interstellar Comets hidden while active initial passes show immediately
+          orbitFadeFactors[orbitSlot] = planet?.isInterstellar && planet.isDormant ? 0 : 1;
+        }
+      } else {
+        orbitFadeFactors.fill(1);
+      }
+      lastOrbitVersionsRef.current = orbitVersions;
+      lastDormantFlagsRef.current = dormantFlags;
+      orbitFadeFactorsRef.current = orbitFadeFactors;
+    } else {
+      lastOrbitVersionsRef.current = null;
+      lastDormantFlagsRef.current = null;
+      orbitFadeFactorsRef.current = null;
+    }
+  }, [bufferData, systemData]);
+
+  useFrame((_state, delta) => {
+    // accumulate frame delta before throttling so fade speed matches wall-clock time
+    accumulatedDeltaRef.current += Math.min(delta, 0.1);
+    frameCountRef.current++;
+    if (frameCountRef.current % 4 !== 0) {
+      return; // ~15 Hz throttle
+    }
+
+    const elapsedDelta = accumulatedDeltaRef.current;
+    accumulatedDeltaRef.current = 0;
+
+    if (!systemData || systemData.counter !== resetCounter || !bufferData || !geometry) {
       return;
     }
 
+    const storeState = useGameStore.getState();
+    const annihilatedPlanets = storeState.annihilatedPlanets;
+    const isPaused = Boolean(
+      storeState.isLoadingLevel ||
+        storeState.settingsMenuOpen ||
+        storeState.privacyMenuOpen ||
+        storeState.creditsMenuOpen,
+    );
     const planets = systemData.planets;
+    const lastOrbitVersions = lastOrbitVersionsRef.current;
+    const lastDormantFlags = lastDormantFlagsRef.current;
+    const orbitFadeFactors = orbitFadeFactorsRef.current;
+    const planetFadeStep =
+      PLANETS_ORBIT_LINE_FADE_DURATION_SECONDS > 0
+        ? elapsedDelta / PLANETS_ORBIT_LINE_FADE_DURATION_SECONDS
+        : 1;
+    const interstellarFadeStep =
+      PLANETS_ORBIT_LINE_INTERSTELLAR_FADE_DURATION_SECONDS > 0
+        ? elapsedDelta / PLANETS_ORBIT_LINE_INTERSTELLAR_FADE_DURATION_SECONDS
+        : 1;
+    let needsCompaction = annihilatedPlanets !== lastAnnihilatedSetRef.current;
 
-    planets.forEach((p, i) => {
-      // skip the sun as it doesn't have an orbit line
-      if (p.isSun) {
-        return;
+    // detect hyperbolic pass replacements, dormancy transitions, and active temporal fades
+    if (lastOrbitVersions && lastDormantFlags) {
+      for (let orbitSlot = 0; orbitSlot < bufferData.planetIndices.length; orbitSlot++) {
+        const planetIndex = bufferData.planetIndices[orbitSlot];
+        const planet = planets[planetIndex];
+        if (!planet) {
+          continue;
+        }
+        const currentVersion = planet.orbitVersion ?? 0;
+        if (currentVersion !== lastOrbitVersions[orbitSlot]) {
+          writeOrbitVerticesToBuffers(
+            planet,
+            orbitSlot,
+            bufferData.segmentsPerOrbit,
+            bufferData.defaultColor,
+            bufferData.sourcePositions,
+            bufferData.sourceColors,
+            bufferData.sourceLineDistances,
+          );
+          lastOrbitVersions[orbitSlot] = currentVersion;
+          // reset temporal fade on a new interstellar pass so it fades in smoothly
+          if (planet.isInterstellar && orbitFadeFactors) {
+            orbitFadeFactors[orbitSlot] = 0;
+          }
+          needsCompaction = true;
+        }
+        const currentDormantFlag = planet.isDormant ? 1 : 0;
+        if (currentDormantFlag !== lastDormantFlags[orbitSlot]) {
+          lastDormantFlags[orbitSlot] = currentDormantFlag;
+          needsCompaction = true;
+        }
+        if (orbitFadeFactors && !isPaused) {
+          const isAnnihilated = annihilatedPlanets.has(planetIndex);
+          const isDormantInterstellar = planet.isInterstellar === true && planet.isDormant === true;
+          const targetFade = isAnnihilated || isDormantInterstellar ? 0 : 1;
+          const currentFade = orbitFadeFactors[orbitSlot];
+          if (currentFade !== targetFade) {
+            const fadeStep = planet.isInterstellar ? interstellarFadeStep : planetFadeStep;
+            const nextFade =
+              currentFade < targetFade
+                ? Math.min(1, currentFade + fadeStep)
+                : Math.max(0, currentFade - fadeStep);
+            orbitFadeFactors[orbitSlot] = nextFade;
+            needsCompaction = true;
+          }
+        }
       }
+    }
 
-      const line = lineRefs.current[i];
-      if (line) {
-        // hide path immediately if the planet is Annihilated
-        line.visible = !useGameStore.getState().annihilatedPlanets.has(i);
-      }
-    });
+    // skip compaction when nothing changed since the previous 15 Hz check
+    if (!needsCompaction) {
+      return;
+    }
+    lastAnnihilatedSetRef.current = annihilatedPlanets;
+
+    const activeVertexCount = rebuildActiveOrbitLinesBuffer(
+      bufferData,
+      annihilatedPlanets,
+      planets,
+      orbitFadeFactors,
+    );
+    geometry.setDrawRange(0, activeVertexCount);
+
+    const positionAttribute = geometry.getAttribute('position');
+    if (positionAttribute) {
+      positionAttribute.needsUpdate = true;
+    }
+    const colorAttribute = geometry.getAttribute('color');
+    if (colorAttribute) {
+      colorAttribute.needsUpdate = true;
+    }
+    const lineDistanceAttribute = geometry.getAttribute('lineDistance');
+    if (lineDistanceAttribute) {
+      lineDistanceAttribute.needsUpdate = true;
+    }
   });
 }

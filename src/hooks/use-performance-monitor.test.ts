@@ -1,5 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DIFFICULTY_DEFAULT_PRESET, DIFFICULTY_PRESETS } from '../difficulty.config';
+import { DEMO_PLAYER_DEFAULT_SETTINGS } from '../physics/demo-player.config';
 import { useGameStore } from '../store';
 import { usePerformanceMonitor } from './use-performance-monitor';
 
@@ -29,6 +31,9 @@ describe('usePerformanceMonitor', () => {
         musicEnabled: true,
         sfxVolume: 1.0,
         musicVolume: 1.0,
+        difficultyPreset: DIFFICULTY_DEFAULT_PRESET,
+        difficultyParams: { ...DIFFICULTY_PRESETS.easy },
+        demoPlayer: { ...DEMO_PLAYER_DEFAULT_SETTINGS },
       },
       isDebug: false,
     });
@@ -85,5 +90,21 @@ describe('usePerformanceMonitor', () => {
 
     const state = useGameStore.getState();
     expect(state.settings.shadows).toBe('advanced');
+  });
+
+  it('should pause on window blur and resume on window focus without polling', () => {
+    renderHook(() => usePerformanceMonitor());
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    simulateFrames(62, 30);
+    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    simulateFrames(62, 30);
+    expect(useGameStore.getState().settings.shadows).toBe('off');
   });
 });

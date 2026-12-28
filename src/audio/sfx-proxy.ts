@@ -15,14 +15,16 @@ export function setSfxEngine(sfxEngine: SFXEngine) {
  * If the SFXEngine has not been loaded yet, all method calls act as safe no-ops.
  */
 export const sfx = new Proxy({} as unknown as SFXEngine, {
-  get(target, prop) {
+  get(_target, prop) {
     if (typeof prop === 'symbol') {
       return undefined;
     }
     if (engine && typeof (engine as unknown as Record<string, unknown>)[prop] === 'function') {
-      return ((engine as unknown as Record<string, unknown>)[prop] as (...args: unknown[]) => unknown).bind(engine);
+      return (
+        (engine as unknown as Record<string, unknown>)[prop] as (...args: unknown[]) => unknown
+      ).bind(engine);
     }
     // Return a no-op function for any missing method
     return () => {};
-  }
+  },
 });

@@ -1,13 +1,9 @@
-import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { GameOverScreen } from './game-over-screen';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from '../../store';
+import { GameOverScreen } from './game-over-screen';
 import '@testing-library/jest-dom/vitest';
-import {
-  TEXT_GAME_OVER_HEADER,
-  TEXT_RESTART_BTN,
-} from '../../text.config';
+import { TEXT_GAME_OVER_HEADER, TEXT_RESTART_BTN } from '../../text.config';
 
 describe('GameOverScreen component', () => {
   beforeEach(() => {

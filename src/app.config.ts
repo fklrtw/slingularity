@@ -1,3 +1,4 @@
+// keep @fontsource/tiny5 on 5.x because 6.0.0 dropped .woff and troika-three-text does not support .woff2
 import tiny5Font from '@fontsource/tiny5/files/tiny5-latin-400-normal.woff?url';
 import { Vector3 } from 'three';
 

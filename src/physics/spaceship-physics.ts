@@ -1,210 +1,413 @@
 /**
- * Spaceship movement integration and orbital capture logic.
+ * Spaceship movement integration and unified continuous orbital capture logic.
  * Made with the help of Gemini.
  */
 import { Vector3 } from 'three';
+import { APP_SUN_POS } from '../app.config';
+import { DIFFICULTY_PRESETS, type DifficultyParameters } from '../difficulty.config';
 import type { CelestialBodyData } from '../entities/planet';
 import {
   PLANETS_ATMOSPHERIC_DRAG_FACTOR,
-  PLANETS_ORBIT_RADIUS_COUPLING_FACTOR
+  PLANETS_ATMOSPHERIC_DRAG_REFERENCE_DEPTH,
 } from '../entities/planet.config';
+import { PORTALS_PORTAL_DIST_OFFSET, PORTALS_PORTAL_SIZE } from '../entities/portal.config';
 import {
-  SOLAR_SYSTEM_SUN_GRAVITY_FACTOR,
+  SOLAR_SYSTEM_ANNIHILATION_BOOST_MULTIPLIER,
   SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT,
-  SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT, SOLAR_SYSTEM_VELOCITY_MAX, SOLAR_SYSTEM_ANNIHILATION_BOOST_MULTIPLIER
+  SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT,
+  SOLAR_SYSTEM_GRAVITY_SOFTENING_FACTOR,
+  SOLAR_SYSTEM_PLANET_GRAVITY_BASE_FACTOR,
+  SOLAR_SYSTEM_PLANET_OMEGA,
+  SOLAR_SYSTEM_SUN_GRAVITY_FACTOR,
+  SOLAR_SYSTEM_VELOCITY_MAX,
 } from '../entities/solar-system.config';
 import {
-  SPACESHIP_ARTIFICIAL_HOOK_FACTOR,
-  SPACESHIP_PRE_ENTRY_STEPS,
-  SPACESHIP_STEER_SHALLOW_FACTOR,
-  SPACESHIP_STEER_STEEP_HOOK_FACTOR,
-  SPACESHIP_STEER_STEEP_THRESHOLD,
+  SPACESHIP_ATMOSPHERE_EXIT_MARGIN,
+  SPACESHIP_CORE_AVOIDANCE_DEAD_ZONE,
+  SPACESHIP_CORE_AVOIDANCE_FACTOR,
+  SPACESHIP_ORBIT_LOCK_STABILIZATION_THRESHOLD,
+  SPACESHIP_ORBIT_OVERSPEED_FULL_RATIO,
+  SPACESHIP_ORBIT_OVERSPEED_START_RATIO,
+  SPACESHIP_OUTER_FUNNEL_RECEDING_WEIGHT,
+  SPACESHIP_OUTER_FUNNEL_SCALE,
+  SPACESHIP_PARALLEL_GRAVITY_DAMPING,
+  SPACESHIP_RADIAL_DAMPING_RATE,
+  SPACESHIP_RADIUS_SPRING_RATE,
+  SPACESHIP_RELEASE_HINT_CAPTURE_FLOOR,
+  SPACESHIP_RELEASE_HINT_MARGIN_MULTIPLIER,
+  SPACESHIP_RELEASE_HINT_MAX_STEPS,
+  SPACESHIP_RELEASE_HINT_MIN_MARGIN,
+  SPACESHIP_RELEASE_HINT_STEP_DT,
+  SPACESHIP_SECONDARY_GRAVITY_MAX_RATIO,
 } from '../entities/spaceship.config';
+import { getPlanetOrbitState } from './solar-system-physics';
 
 /**
  * Result of Spaceship movement functions.
  * Position and Velocity are mutated in place.
  */
 export interface SpaceshipMovementResult {
-  orbitAngle: number | null
-  orbitDirection: number
-  capturedSpeed: number | null
-  currentOrbitRadius: number | null
-  steeringPlanetIndex: number | null
-  orbitingPlanetIndex: number | null
-  crashedIntoPlanet: boolean
-  entryPhase?: 'shallow' | 'steep' | 'orbiting' | null
-  entrySpeed?: number | null
-  entryRadius?: number | null
+  orbitAngle: number | null;
+  orbitDirection: number;
+  capturedSpeed: number | null;
+  currentOrbitRadius: number | null;
+  steeringPlanetIndex: number | null;
+  orbitingPlanetIndex: number | null;
+  crashedIntoPlanet: boolean;
+  entryPhase?: 'shallow' | 'steep' | 'orbiting' | null;
+  entrySpeed?: number | null;
+  entryRadius?: number | null;
+  /** normalized warning factor (0 to 1) when orbiting speed exceeds what gravity can hold */
+  orbitOverspeedFactor?: number;
 }
 
 /**
  * Parameters for Spaceship movement functions
  */
 export interface SpaceshipPhysicsParams {
-  currentPos: Vector3
-  currentVel: Vector3
-  dt: number
-  planets: CelestialBodyData[]
-  orbitingPlanetIndex: number | null
-  annihilatedPlanets?: Set<number>
-  lastAnnihilatedPlanetIndex?: number | null
-  level: number
-  orbitAngle: number | null
-  orbitDirection: number
-  capturedSpeed: number | null
-  currentOrbitRadius?: number | null
-  steeringPlanetIndex: number | null
-  entryPhase?: 'shallow' | 'steep' | 'orbiting' | null
-  entrySpeed?: number | null
-  entryRadius?: number | null
+  currentPos: Vector3;
+  currentVel: Vector3;
+  dt: number;
+  planets: CelestialBodyData[];
+  orbitingPlanetIndex: number | null;
+  annihilatedPlanets?: Set<number>;
+  lastAnnihilatedPlanetIndex?: number | null;
+  level: number;
+  orbitAngle: number | null;
+  orbitDirection: number;
+  capturedSpeed: number | null;
+  currentOrbitRadius?: number | null;
+  steeringPlanetIndex: number | null;
+  entryPhase?: 'shallow' | 'steep' | 'orbiting' | null;
+  entrySpeed?: number | null;
+  entryRadius?: number | null;
+  /** active difficulty parameters controlling physics assist and multipliers */
+  difficulty?: DifficultyParameters;
 }
 
-// --- Scratchpad Vectors (to avoid GC allocations in hot paths) ---
-const _v3 = new Vector3();
-const _v4 = new Vector3();
-const _totalAcc = new Vector3();
+// scratchpad vectors hoisted out of hot loops to minimize GC allocations
+const _relativeVector = new Vector3();
+const _directionVector = new Vector3();
+const _secondaryRelativeVector = new Vector3();
+const _planetToOtherVector = new Vector3();
+const _secondaryTotalAcceleration = new Vector3();
+const _totalAcceleration = new Vector3();
+const _releaseHintPosition = new Vector3();
+const _releaseHintPreviousPosition = new Vector3();
+const _releaseHintVelocity = new Vector3();
+const _releaseHintAcceleration = new Vector3();
+const _releaseHintTargetPosition = new Vector3();
+const _releaseHintTargetVelocity = new Vector3();
+const _releaseHintAnchorPosition = new Vector3();
+const _releaseHintAnchorVelocity = new Vector3();
+const _releaseHintRelative = new Vector3();
+const _releaseHintDirection = new Vector3();
 
 /**
- * Discards planet velocity influence and applies a scalar multiplier boost to the absolute velocity.
- * The spaceship maintains its current absolute heading.
- * Mutates pos and vel in place.
+ * Computes softened Newtonian gravitational acceleration magnitude for a celestial body
+ *
+ * Uses a softening term proportional to the body radius to avoid extreme spikes near
+ * planetary cores while preserving noticeable reach outside the Atmosphere.
+ * @param body - celestial body exerting gravity
+ * @param distanceSquared - squared distance from the Spaceship to the body center
+ * @param difficulty - active difficulty parameter set
  */
-export function applyAnnihilationBoost(pos: Vector3, vel: Vector3, dt: number): SpaceshipMovementResult {
-  // Apply scalar boost multiplier to the absolute velocity
-  const speed = vel.length();
+export function computeSoftenedGravity(
+  body: CelestialBodyData,
+  distanceSquared: number,
+  difficulty: DifficultyParameters,
+): number {
+  const softeningRadius = body.radius * SOLAR_SYSTEM_GRAVITY_SOFTENING_FACTOR;
+  const softenedDistanceSquared = Math.max(
+    distanceSquared + softeningRadius * softeningRadius,
+    0.5,
+  );
+  const denominator =
+    SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT === 2
+      ? softenedDistanceSquared
+      : Math.sqrt(softenedDistanceSquared) ** SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT;
+  const bodyGravityFactor = body.isSun
+    ? SOLAR_SYSTEM_SUN_GRAVITY_FACTOR * difficulty.sunGravityMultiplier
+    : SOLAR_SYSTEM_PLANET_GRAVITY_BASE_FACTOR * difficulty.planetGravityMultiplier;
 
-  // Use _v3 as temporary for normalized direction to avoid allocation
-  _v3.copy(vel).normalize();
+  return (SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT * body.mass * bodyGravityFactor) / denominator;
+}
 
-  const boostedSpeed = speed * SOLAR_SYSTEM_ANNIHILATION_BOOST_MULTIPLIER;
-  vel.copy(_v3).multiplyScalar(boostedSpeed);
-
-  // Enforce velocity cap during boost
-  if (vel.length() > SOLAR_SYSTEM_VELOCITY_MAX) {
-    vel.normalize().multiplyScalar(SOLAR_SYSTEM_VELOCITY_MAX);
+/**
+ * Computes how far an orbiting Spaceship exceeds the planet's fixed bound orbit speed
+ *
+ * Evaluated strictly at the planet's fixed atmosphereRadius so radial wobbles never cause
+ * the warning to flicker on and off. Returns 0 when orbit stabilization locks the Spaceship
+ * inside the Atmosphere or when speed stays within SPACESHIP_ORBIT_OVERSPEED_START_RATIO of
+ * the bound speed, ramping linearly to 1 at SPACESHIP_ORBIT_OVERSPEED_FULL_RATIO.
+ * @param activePlanet - planet currently being orbited
+ * @param spaceshipSpeed - current speed of the Spaceship relative to the planet
+ * @param difficulty - active difficulty parameter set
+ */
+export function computeOrbitOverspeedFactor(
+  activePlanet: CelestialBodyData,
+  spaceshipSpeed: number,
+  difficulty: DifficultyParameters,
+): number {
+  const stabilization = Math.max(0, Math.min(1, difficulty.orbitStabilization));
+  // locked orbits cannot spiral out of the Atmosphere regardless of speed
+  if (stabilization >= SPACESHIP_ORBIT_LOCK_STABILIZATION_THRESHOLD) {
+    return 0;
   }
 
-  pos.addScaledVector(vel, dt);
+  const atmosphereRadius = Math.max(activePlanet.atmosphereRadius, 0.1);
+  const atmosphereGravityAcceleration = computeSoftenedGravity(
+    activePlanet,
+    atmosphereRadius * atmosphereRadius,
+    difficulty,
+  );
+
+  // avoid division by zero when planet gravity is effectively absent
+  if (atmosphereGravityAcceleration <= 0.0001) {
+    return 1;
+  }
+
+  const maxBoundSpeed = Math.sqrt(atmosphereGravityAcceleration * atmosphereRadius);
+  const warningStartSpeed = maxBoundSpeed * SPACESHIP_ORBIT_OVERSPEED_START_RATIO;
+  if (spaceshipSpeed <= warningStartSpeed) {
+    return 0;
+  }
+
+  const warningFullSpeed = maxBoundSpeed * SPACESHIP_ORBIT_OVERSPEED_FULL_RATIO;
+  const speedSpan = Math.max(warningFullSpeed - warningStartSpeed, 0.001);
+  return Math.min(1, (spaceshipSpeed - warningStartSpeed) / speedSpan);
+}
+
+/**
+ * Adds planet gravitational acceleration while attenuating its along-velocity speed-up component
+ *
+ * Preserves 100% of the perpendicular curving force so planets always bend trajectories
+ * smoothly, while scaling down the parallel component according to orbitStabilization to
+ * prevent unnatural dive speed boosts in Easy and Normal modes. Hard mode (0) stays pure Newtonian.
+ * @param outAcceleration - target acceleration accumulator mutated in place
+ * @param directionX - normalized X direction pointing toward the planet
+ * @param directionY - normalized Y direction pointing toward the planet
+ * @param magnitude - gravitational acceleration magnitude
+ * @param velocity - current Spaceship velocity vector
+ * @param stabilization - active orbit stabilization factor (0 to 1)
+ */
+function addAttenuatedPlanetGravity(
+  outAcceleration: Vector3,
+  directionX: number,
+  directionY: number,
+  magnitude: number,
+  velocity: Vector3,
+  stabilization: number,
+): void {
+  const clampedStabilization = Math.max(0, Math.min(1, stabilization));
+  const parallelScale = 1 - clampedStabilization * SPACESHIP_PARALLEL_GRAVITY_DAMPING;
+  const speedSquared = velocity.x * velocity.x + velocity.y * velocity.y;
+
+  const gravityX = directionX * magnitude;
+  const gravityY = directionY * magnitude;
+
+  if (parallelScale >= 0.999 || speedSquared <= 0.0001) {
+    outAcceleration.x += gravityX;
+    outAcceleration.y += gravityY;
+    return;
+  }
+
+  // project gravity onto velocity direction to separate parallel (speed) and perpendicular (curve)
+  const speed = Math.sqrt(speedSquared);
+  const velocityUnitX = velocity.x / speed;
+  const velocityUnitY = velocity.y / speed;
+  const parallelDot = gravityX * velocityUnitX + gravityY * velocityUnitY;
+  const parallelX = velocityUnitX * parallelDot;
+  const parallelY = velocityUnitY * parallelDot;
+  const perpendicularX = gravityX - parallelX;
+  const perpendicularY = gravityY - parallelY;
+
+  outAcceleration.x += perpendicularX + parallelX * parallelScale;
+  outAcceleration.y += perpendicularY + parallelY * parallelScale;
+}
+
+/**
+ * Converts world-space Spaceship velocity into a captured planet's local orbital frame
+ *
+ * Subtracting the planet's velocity ensures that subsequent orbital integration
+ * (`currentVel + activePlanet.velocity`) preserves the exact incoming world velocity
+ * with zero directional kink upon Atmosphere entry.
+ * @param velocity - Spaceship velocity vector mutated in place
+ * @param planetVelocity - captured planet's instantaneous world velocity
+ */
+export function convertVelocityToPlanetFrame(velocity: Vector3, planetVelocity: Vector3): void {
+  velocity.sub(planetVelocity);
+}
+
+/**
+ * Converts planet-relative orbital velocity back to world velocity and applies an annihilation boost
+ *
+ * Adding `planetVelocity` when provided eliminates the frame-handoff kink on planet
+ * Annihilation by preserving the Spaceship's exact world-space heading before scaling speed.
+ * Mutates position and velocity in place.
+ * @param position - Spaceship world position vector
+ * @param velocity - Spaceship velocity vector (planet-relative if planetVelocity is provided)
+ * @param deltaTime - scaled simulation time step
+ * @param boostMultiplier - scalar boost factor applied to current speed
+ * @param planetVelocity - optional velocity of the annihilated planet for frame handoff
+ */
+export function applyAnnihilationBoost(
+  position: Vector3,
+  velocity: Vector3,
+  deltaTime: number,
+  boostMultiplier: number = SOLAR_SYSTEM_ANNIHILATION_BOOST_MULTIPLIER,
+  planetVelocity?: Vector3,
+): SpaceshipMovementResult {
+  // convert from planet-relative orbital velocity back to world space to prevent exit kinks
+  if (planetVelocity) {
+    velocity.add(planetVelocity);
+  }
+
+  // preserve current world heading and scale absolute speed
+  const speed = velocity.length();
+  if (speed > 0.0001) {
+    _relativeVector.copy(velocity).normalize();
+    const boostedSpeed = Math.min(speed * boostMultiplier, SOLAR_SYSTEM_VELOCITY_MAX);
+    velocity.copy(_relativeVector).multiplyScalar(boostedSpeed);
+  }
+
+  position.addScaledVector(velocity, deltaTime);
 
   return {
-    orbitAngle: null, orbitDirection: 1, capturedSpeed: null, currentOrbitRadius: null,
-    steeringPlanetIndex: null, crashedIntoPlanet: false, orbitingPlanetIndex: null,
-    entryPhase: null, entrySpeed: null, entryRadius: null,
+    orbitAngle: null,
+    orbitDirection: 1,
+    capturedSpeed: null,
+    currentOrbitRadius: null,
+    steeringPlanetIndex: null,
+    crashedIntoPlanet: false,
+    orbitingPlanetIndex: null,
+    entryPhase: null,
+    entrySpeed: null,
+    entryRadius: null,
+    orbitOverspeedFactor: 0,
   };
 }
 
 /**
- * NEWTONIAN PHYSICS (Free Flight / Gravity Steering)
- * Handles multi-body gravity and steering guided by planet proximity.
- * Mutates currentPos and currentVel in place.
+ * Integrates free-flight motion using softened multi-body gravity and a smooth outer gravity funnel
+ *
+ * Mutates currentPos and currentVel in place. The outer gravity funnel only applies an
+ * inward pull (never outward), widening the playable aim band without jarring snapping.
+ * @param params - simulation state parameters for the current frame
  */
-export function calculateNewtonianNextState(params: SpaceshipPhysicsParams): SpaceshipMovementResult {
-  const { currentPos, currentVel, dt, planets, annihilatedPlanets = new Set(), lastAnnihilatedPlanetIndex } = params;
+export function calculateNewtonianNextState(
+  params: SpaceshipPhysicsParams,
+): SpaceshipMovementResult {
+  const {
+    currentPos,
+    currentVel,
+    dt,
+    planets,
+    annihilatedPlanets = new Set(),
+    lastAnnihilatedPlanetIndex,
+    difficulty = DIFFICULTY_PRESETS.normal,
+  } = params;
 
   let crashedIntoPlanet = false;
 
-  // 1. Priority Annihilation Check (One-time Atmosphere Boost)
+  // priority one-time annihilation boost while inside the just-annihilated planet Atmosphere
   if (lastAnnihilatedPlanetIndex !== null && lastAnnihilatedPlanetIndex !== undefined) {
-    const p = planets[lastAnnihilatedPlanetIndex];
-    if (p && !p.isSun) {
-      const distSq = p.position.distanceToSquared(currentPos);
-      const bandDist = p.atmosphereRadius;
-      if (distSq <= bandDist * bandDist) {
-        return applyAnnihilationBoost(currentPos, currentVel, dt);
+    const annihilatedPlanet = planets[lastAnnihilatedPlanetIndex];
+    if (annihilatedPlanet && !annihilatedPlanet.isSun) {
+      const distanceSquared = annihilatedPlanet.position.distanceToSquared(currentPos);
+      const atmosphereRadius = annihilatedPlanet.atmosphereRadius;
+      if (distanceSquared <= atmosphereRadius * atmosphereRadius) {
+        return applyAnnihilationBoost(
+          currentPos,
+          currentVel,
+          dt,
+          difficulty.annihilationBoostMultiplier,
+        );
       }
     }
   }
 
-  // 2. Physics Simulation
-  _totalAcc.set(0, 0, 0);
+  // accumulate softened multi-body gravity and optional smooth outer gravity funnel
+  _totalAcceleration.set(0, 0, 0);
+  const currentSpeed = currentVel.length();
 
-  for (let i = 0; i < planets.length; i++) {
-    const p = planets[i];
-    if (annihilatedPlanets.has(i)) {
+  for (let index = 0; index < planets.length; index++) {
+    const body = planets[index];
+    if (annihilatedPlanets.has(index) || body.isDormant) {
       continue;
     }
 
-    const rVec = _v3.subVectors(p.position, currentPos);
-    const distSq = rVec.lengthSq();
-    const dist = Math.sqrt(distSq);
-    const dir = _v4.copy(rVec).multiplyScalar(1 / (dist || 1));
+    _relativeVector.subVectors(body.position, currentPos);
+    const distanceSquared = _relativeVector.lengthSq();
+    const distance = Math.sqrt(distanceSquared);
+    const inverseDistance = 1 / (distance || 1);
+    _directionVector.copy(_relativeVector).multiplyScalar(inverseDistance);
 
-    // Multi-body Newtonian Gravity
-    const distPow = Math.max(SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT === 2 ? distSq : Math.pow(dist, SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT), 0.5);
-    const accMag = (SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT * p.mass * (p.isSun ? SOLAR_SYSTEM_SUN_GRAVITY_FACTOR : 1.0)) / distPow;
-    _totalAcc.addScaledVector(dir, accMag);
+    // softened Newtonian gravity pull toward every active body (attenuate dive boost on planets)
+    const gravityAcceleration = computeSoftenedGravity(body, distanceSquared, difficulty);
+    if (body.isSun) {
+      _totalAcceleration.addScaledVector(_directionVector, gravityAcceleration);
+    } else {
+      addAttenuatedPlanetGravity(
+        _totalAcceleration,
+        _directionVector.x,
+        _directionVector.y,
+        gravityAcceleration,
+        currentVel,
+        difficulty.orbitStabilization,
+      );
+    }
 
-    if (!p.isSun) {
-      if (distSq < p.crashRadius * p.crashRadius) {
+    if (!body.isSun) {
+      if (distanceSquared < body.crashRadius * body.crashRadius) {
         crashedIntoPlanet = true;
       }
-    }
-  }
 
-  currentVel.addScaledVector(_totalAcc, dt);
+      // smoothstep outer gravity funnel strictly outside the Atmosphere boundary
+      const atmosphereRadius = body.atmosphereRadius;
+      const funnelOuterRadius = atmosphereRadius * difficulty.outerFunnelRange;
+      if (
+        difficulty.outerFunnelStrength > 0 &&
+        difficulty.outerFunnelRange > 1.0 &&
+        distance > atmosphereRadius &&
+        distance < funnelOuterRadius &&
+        currentSpeed > 0.001
+      ) {
+        const normalizedProximity =
+          1 - (distance - atmosphereRadius) / (funnelOuterRadius - atmosphereRadius);
+        const smoothWeight =
+          normalizedProximity * normalizedProximity * (3 - 2 * normalizedProximity);
 
-  // 3. Pre-Entry Shallow Turn Check (Forward Simulation)
-  for (let i = 0; i < planets.length; i++) {
-    const p = planets[i];
-    if (p.isSun || annihilatedPlanets.has(i)) {
-      continue;
-    }
+        // dot product between outward vector and velocity: <= 0 means approaching the planet
+        const radialDot =
+          (currentPos.x - body.position.x) * currentVel.x +
+          (currentPos.y - body.position.y) * currentVel.y;
+        const approachWeight = radialDot <= 0 ? 1.0 : SPACESHIP_OUTER_FUNNEL_RECEDING_WEIGHT;
 
-    const bandDist = p.atmosphereRadius;
+        const centripetalScale = (currentSpeed * currentSpeed) / Math.max(distance, 0.1);
+        const funnelAcceleration =
+          centripetalScale *
+          smoothWeight *
+          difficulty.outerFunnelStrength *
+          SPACESHIP_OUTER_FUNNEL_SCALE *
+          approachWeight;
 
-    // Ray-circle intersection
-    const dX = currentPos.x - p.position.x;
-    const dY = currentPos.y - p.position.y;
-    const vX = currentVel.x;
-    const vY = currentVel.y;
-
-    const a = vX * vX + vY * vY;
-    const b = 2 * (dX * vX + dY * vY);
-    const c = dX * dX + dY * dY - bandDist * bandDist;
-
-    const delta = b * b - 4 * a * c;
-
-    if (delta >= 0 && a > 0.0001) {
-      const t1 = (-b - Math.sqrt(delta)) / (2 * a);
-      // Check if intersection happens within our forward simulation window
-      if (t1 > 0 && t1 < dt * SPACESHIP_PRE_ENTRY_STEPS) {
-        const intersectX = currentPos.x + vX * t1;
-        const intersectY = currentPos.y + vY * t1;
-
-        // Normal vector at the point of intersection
-        const nx = intersectX - p.position.x;
-        const ny = intersectY - p.position.y;
-        const nLen = Math.sqrt(nx * nx + ny * ny);
-
-        // Tangent vector
-        let tx = -ny / nLen;
-        let ty = nx / nLen;
-
-        // Align tangent to follow the ship's general heading
-        if (vX * tx + vY * ty < 0) {
-          tx = -tx;
-          ty = -ty;
+        // apply outer funnel purely perpendicular to velocity so it curves trajectories without boosting speed
+        let normalX = -currentVel.y / currentSpeed;
+        let normalY = currentVel.x / currentSpeed;
+        if (normalX * _directionVector.x + normalY * _directionVector.y < 0) {
+          normalX = -normalX;
+          normalY = -normalY;
         }
-
-        const vLen = Math.sqrt(vX * vX + vY * vY);
-        const dot = (vX * tx + vY * ty) / vLen;
-        const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * (180 / Math.PI);
-
-        // If it's a shallow entry, smoothly bend the velocity toward the tangent
-        if (angleDeg <= SPACESHIP_STEER_STEEP_THRESHOLD) {
-          // Strength increases as we get closer
-          const lerpFactor = (1.0 - t1 / (dt * SPACESHIP_PRE_ENTRY_STEPS)) * SPACESHIP_STEER_SHALLOW_FACTOR * dt;
-          const clampedLerp = Math.min(1.0, Math.max(0, lerpFactor));
-
-          currentVel.x = currentVel.x * (1 - clampedLerp) + tx * vLen * clampedLerp;
-          currentVel.y = currentVel.y * (1 - clampedLerp) + ty * vLen * clampedLerp;
-        }
+        _totalAcceleration.x += normalX * funnelAcceleration;
+        _totalAcceleration.y += normalY * funnelAcceleration;
       }
     }
   }
 
-  // Velocity Cap
+  currentVel.addScaledVector(_totalAcceleration, dt);
+
+  // enforce global velocity cap
   if (currentVel.length() > SOLAR_SYSTEM_VELOCITY_MAX) {
     currentVel.normalize().multiplyScalar(SOLAR_SYSTEM_VELOCITY_MAX);
   }
@@ -212,208 +415,346 @@ export function calculateNewtonianNextState(params: SpaceshipPhysicsParams): Spa
   currentPos.addScaledVector(currentVel, dt);
 
   return {
-    orbitAngle: null, orbitDirection: 1, capturedSpeed: null, currentOrbitRadius: null,
-    steeringPlanetIndex: null, orbitingPlanetIndex: null,
-    crashedIntoPlanet, entryPhase: null, entrySpeed: null, entryRadius: null,
+    orbitAngle: null,
+    orbitDirection: 1,
+    capturedSpeed: null,
+    currentOrbitRadius: null,
+    steeringPlanetIndex: null,
+    orbitingPlanetIndex: null,
+    crashedIntoPlanet,
+    entryPhase: null,
+    entrySpeed: null,
+    entryRadius: null,
+    orbitOverspeedFactor: 0,
   };
 }
 
 /**
- * SIMPLIFIED PHYSICS (Hook and Orbit Model)
- * Handles circular/spiraling motion relative to an active planet.
+ * Integrates continuous motion inside a planet's Atmosphere with tunable assist levels
+ *
+ * Unifies Arcade (high stabilization & core avoidance), Hybrid (moderate assist), and
+ * Pure Newtonian (zero assist, natural elliptical/hyperbolic slingshots) in a single
+ * continuous integrator without sharp steep/shallow mode switches.
  * Mutates currentPos and currentVel in place.
+ * @param params - simulation state parameters for the current frame
  */
-export function calculateSimplifiedNextState(params: SpaceshipPhysicsParams): SpaceshipMovementResult {
-  const { currentPos, currentVel, dt, planets, orbitingPlanetIndex, annihilatedPlanets = new Set() } = params;
-  let { orbitAngle, orbitDirection, capturedSpeed, currentOrbitRadius, entryPhase, entrySpeed, entryRadius } = params;
+export function calculateSimplifiedNextState(
+  params: SpaceshipPhysicsParams,
+): SpaceshipMovementResult {
+  const {
+    currentPos,
+    currentVel,
+    dt,
+    planets,
+    orbitingPlanetIndex,
+    annihilatedPlanets = new Set(),
+    difficulty = DIFFICULTY_PRESETS.normal,
+  } = params;
+  let { orbitAngle, orbitDirection, capturedSpeed, currentOrbitRadius, entrySpeed, entryRadius } =
+    params;
 
-  const p = planets[orbitingPlanetIndex!];
-  if (!p || annihilatedPlanets.has(orbitingPlanetIndex!)) {
-    return applyAnnihilationBoost(currentPos, currentVel, dt);
+  const activePlanet = orbitingPlanetIndex !== null ? planets[orbitingPlanetIndex] : undefined;
+  if (!activePlanet || annihilatedPlanets.has(orbitingPlanetIndex!)) {
+    return applyAnnihilationBoost(
+      currentPos,
+      currentVel,
+      dt,
+      difficulty.annihilationBoostMultiplier,
+      activePlanet?.velocity,
+    );
   }
 
-  const bandDist = p.atmosphereRadius;
-  const crashDist = p.crashRadius;
+  const atmosphereRadius = activePlanet.atmosphereRadius;
+  const crashRadius = activePlanet.crashRadius;
 
-  // 1. Initial State Sync
-  if (capturedSpeed === null || entryPhase === null || entryPhase === undefined) {
+  // initialize capture reference values on first frame without snapping position or velocity
+  _relativeVector.subVectors(currentPos, activePlanet.position);
+  const initialDistance = Math.max(_relativeVector.length(), 0.001);
+
+  if (capturedSpeed === null || entrySpeed === null || entrySpeed === undefined) {
     capturedSpeed = currentVel.length();
-    entrySpeed = capturedSpeed; // Store initial entry speed
-    const rVec = _v3.subVectors(currentPos, p.position);
-    orbitDirection = (rVec.x * currentVel.y - rVec.y * currentVel.x) >= 0 ? 1 : -1;
-
-    // Tangent to atmosphere
-    const rLen = rVec.length();
-    let tx = -rVec.y / rLen;
-    let ty = rVec.x / rLen;
-    if (orbitDirection < 0) {
-      tx = -tx;
-      ty = -ty;
-    }
-
-    const dot = (currentVel.x * tx + currentVel.y * ty) / capturedSpeed;
-    const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * (180 / Math.PI);
-
-    if (angleDeg > SPACESHIP_STEER_STEEP_THRESHOLD) {
-      entryPhase = 'steep';
-    } else {
-      entryPhase = 'orbiting';
-      orbitAngle = Math.atan2(rVec.y, rVec.x);
-    }
-    currentOrbitRadius = rLen;
+    entrySpeed = capturedSpeed;
+    entryRadius = Math.min(initialDistance, atmosphereRadius);
+    orbitDirection =
+      _relativeVector.x * currentVel.y - _relativeVector.y * currentVel.x >= 0 ? 1 : -1;
+    orbitAngle = Math.atan2(_relativeVector.y, _relativeVector.x);
+    currentOrbitRadius = initialDistance;
   }
 
-  let crashedIntoPlanet = false;
+  const stabilization = Math.max(0, Math.min(1, difficulty.orbitStabilization));
+  const coreAvoidance = Math.max(0, Math.min(1, difficulty.coreAvoidance));
 
-  if (entryPhase === 'steep') {
-    // --- STEEP ENTRY (Parabolic Arc) ---
+  // compute local polar basis vectors (outward radial and orbit-aligned tangent)
+  const radialUnitX = _relativeVector.x / initialDistance;
+  const radialUnitY = _relativeVector.y / initialDistance;
+  const tangentUnitX = -radialUnitY * orbitDirection;
+  const tangentUnitY = radialUnitX * orbitDirection;
 
-    // 1. Newtonian Gravity Pull + Artificial Slingshot Hook
-    _totalAcc.set(0, 0, 0);
-    const rVec = _v3.subVectors(p.position, currentPos);
-    const distSq = rVec.lengthSq();
-    const dist = Math.sqrt(distSq);
-    const dir = _v4.copy(rVec).multiplyScalar(1 / (dist || 1));
+  // decompose current velocity into radial and tangential components
+  let radialVelocity = currentVel.x * radialUnitX + currentVel.y * radialUnitY;
+  let tangentialVelocity = currentVel.x * tangentUnitX + currentVel.y * tangentUnitY;
 
-    const distPow = Math.max(SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT === 2 ? distSq : Math.pow(dist, SOLAR_SYSTEM_GRAVITY_FALLOFF_EXPONENT), 0.5);
-    const baseGravity = (SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT * p.mass * (p.isSun ? SOLAR_SYSTEM_SUN_GRAVITY_FACTOR : 1.0)) / distPow;
+  // blended inward acceleration: attenuated softened gravity at stabilization=0..1, centripetal at 1
+  const distanceSquared = initialDistance * initialDistance;
+  const planetGravity = computeSoftenedGravity(activePlanet, distanceSquared, difficulty);
+  const centripetalAcceleration =
+    (tangentialVelocity * tangentialVelocity) / Math.max(initialDistance, 0.1);
+  const blendedInwardAcceleration =
+    planetGravity * (1 - stabilization) + centripetalAcceleration * stabilization;
 
-    const currentSpeed = currentVel.length();
+  _totalAcceleration.set(0, 0, 0);
+  addAttenuatedPlanetGravity(
+    _totalAcceleration,
+    -radialUnitX,
+    -radialUnitY,
+    blendedInwardAcceleration,
+    currentVel,
+    stabilization,
+  );
 
-    const radialDot = (currentPos.x - p.position.x) * currentVel.x + (currentPos.y - p.position.y) * currentVel.y;
-    const isAscendingInitial = radialDot > 0;
-
-    if (isAscendingInitial) {
-      const depthFactor = Math.max(0, Math.min(1, (bandDist - dist) / (bandDist - crashDist)));
-      const requiredCentripetal = (currentSpeed * currentSpeed) / Math.max(0.1, dist);
-      const hookGravity = requiredCentripetal * depthFactor * SPACESHIP_ARTIFICIAL_HOOK_FACTOR;
-
-      // Find the normal vector perpendicular to velocity that points towards the planet
-      let nx = -currentVel.y;
-      let ny = currentVel.x;
-      // Normalize
-      const nLen = Math.sqrt(nx * nx + ny * ny);
-      if (nLen > 0.0001) {
-        nx /= nLen;
-        ny /= nLen;
-        // Check if it points towards the planet
-        if (nx * dir.x + ny * dir.y < 0) {
-          nx = -nx;
-          ny = -ny;
-        }
-        _totalAcc.x += nx * hookGravity;
-        _totalAcc.y += ny * hookGravity;
+  // include tidal secondary-body gravity (ship pull minus planet pull) so analytical planet motion stays frame-consistent
+  if (stabilization < 1) {
+    const secondaryWeight = 1 - stabilization;
+    _secondaryTotalAcceleration.set(0, 0, 0);
+    for (let index = 0; index < planets.length; index++) {
+      if (index === orbitingPlanetIndex || annihilatedPlanets.has(index)) {
+        continue;
       }
-    }
-
-    _totalAcc.addScaledVector(dir, baseGravity);
-
-    currentVel.addScaledVector(_totalAcc, dt);
-
-    // 2. Atmospheric Drag
-    const rMaxMinusR = Math.max(0, bandDist - dist);
-    const dragDrop = (Math.pow(rMaxMinusR, 2) + PLANETS_ATMOSPHERIC_DRAG_FACTOR) * dt;
-
-    if (currentSpeed > 0) {
-      const dragMag = Math.max(0, currentSpeed - dragDrop);
-      currentVel.normalize().multiplyScalar(dragMag);
-    }
-
-    // 3. Update Position
-    if (currentVel.length() > SOLAR_SYSTEM_VELOCITY_MAX) {
-      currentVel.normalize().multiplyScalar(SOLAR_SYSTEM_VELOCITY_MAX);
-    }
-    currentPos.addScaledVector(currentVel, dt);
-
-    const newDist = currentPos.distanceTo(p.position);
-    currentOrbitRadius = newDist;
-
-    // 4. Smooth Turn into Orbit
-    const dotProd = (currentPos.x - p.position.x) * currentVel.x + (currentPos.y - p.position.y) * currentVel.y;
-    const isAscending = dotProd > 0;
-
-    const halfwayDist = crashDist + (bandDist - crashDist) * 0.5;
-    if (isAscending && currentOrbitRadius > halfwayDist) {
-      const rVecNorm = _v3.subVectors(currentPos, p.position).normalize();
-      let tx = -rVecNorm.y;
-      let ty = rVecNorm.x;
-      if (orbitDirection < 0) {
-        tx = -tx;
-        ty = -ty;
+      const otherBody = planets[index];
+      if (otherBody.isDormant) {
+        continue;
+      }
+      _secondaryRelativeVector.subVectors(otherBody.position, currentPos);
+      const otherDistanceSquared = _secondaryRelativeVector.lengthSq();
+      const otherDistance = Math.sqrt(otherDistanceSquared);
+      if (otherDistance > 0.001) {
+        const otherGravityOnShip = computeSoftenedGravity(
+          otherBody,
+          otherDistanceSquared,
+          difficulty,
+        );
+        _secondaryTotalAcceleration.addScaledVector(
+          _secondaryRelativeVector,
+          (otherGravityOnShip * secondaryWeight) / otherDistance,
+        );
       }
 
-      const vR = currentVel.x * rVecNorm.x + currentVel.y * rVecNorm.y;
-      const vT = currentVel.x * tx + currentVel.y * ty;
-
-      const currentAngle = Math.atan2(vR, Math.max(0.001, vT));
-      const distFraction = Math.max(0, (bandDist - currentOrbitRadius) / (bandDist - halfwayDist));
-      const maxTargetAngle = (Math.PI / 3) * Math.sqrt(distFraction);
-      const targetAngle = Math.min(currentAngle, maxTargetAngle);
-
-      const angleDiff = targetAngle - currentAngle;
-      const pullStrength = SPACESHIP_STEER_STEEP_HOOK_FACTOR * dt / Math.max(0.01, distFraction);
-      const newAngle = currentAngle + angleDiff * Math.min(1.0, pullStrength);
-
-      const speed = currentVel.length();
-      const newVr = speed * Math.sin(newAngle);
-      const newVt = speed * Math.cos(newAngle);
-
-      currentVel.x = rVecNorm.x * newVr + tx * newVt;
-      currentVel.y = rVecNorm.y * newVr + ty * newVt;
-
-      if (currentOrbitRadius >= bandDist - speed * dt) {
-        entryPhase = 'orbiting';
-        orbitAngle = Math.atan2(rVecNorm.y, rVecNorm.x);
-        capturedSpeed = speed;
-        entrySpeed = speed;
-        entryRadius = bandDist;
+      // subtract pull on the active planet center to yield true tidal acceleration in the planet frame
+      _planetToOtherVector.subVectors(otherBody.position, activePlanet.position);
+      const planetToOtherDistanceSquared = _planetToOtherVector.lengthSq();
+      const planetToOtherDistance = Math.sqrt(planetToOtherDistanceSquared);
+      if (planetToOtherDistance > 0.001) {
+        const otherGravityOnPlanet = computeSoftenedGravity(
+          otherBody,
+          planetToOtherDistanceSquared,
+          difficulty,
+        );
+        _secondaryTotalAcceleration.addScaledVector(
+          _planetToOtherVector,
+          -(otherGravityOnPlanet * secondaryWeight) / planetToOtherDistance,
+        );
       }
-    } else if (currentOrbitRadius > bandDist + 0.5) {
-      return {
-        orbitAngle: null, orbitDirection, capturedSpeed: null, currentOrbitRadius: null,
-        steeringPlanetIndex: null, orbitingPlanetIndex: null, crashedIntoPlanet, entryPhase: null, entrySpeed: null,
-      };
     }
-  } else {
-    // --- SHALLOW ENTRY / ORBITING (Hook and Orbit Model) ---
-    const rMaxMinusR = Math.max(0, bandDist - (currentOrbitRadius || bandDist));
-    const drag = (Math.pow(rMaxMinusR, 2) + PLANETS_ATMOSPHERIC_DRAG_FACTOR) * dt;
-    capturedSpeed = Math.max(0, (capturedSpeed ?? currentVel.length()) - drag);
+    const maxSecondaryAcceleration = planetGravity * SPACESHIP_SECONDARY_GRAVITY_MAX_RATIO;
+    const secondaryMagnitude = _secondaryTotalAcceleration.length();
+    if (secondaryMagnitude > maxSecondaryAcceleration && secondaryMagnitude > 0.001) {
+      _secondaryTotalAcceleration.multiplyScalar(maxSecondaryAcceleration / secondaryMagnitude);
+    }
+    _totalAcceleration.add(_secondaryTotalAcceleration);
+  }
 
-    const vRatio = entrySpeed && entrySpeed > 0 ? Math.max(0, Math.min(1.0, capturedSpeed / entrySpeed)) : 1.0;
-    const targetRadius = vRatio * (entryRadius || bandDist);
+  // integrate gravitational / centripetal acceleration
+  const speedBeforeGravity = currentVel.length();
+  currentVel.addScaledVector(_totalAcceleration, dt);
 
-    if (currentOrbitRadius === null || currentOrbitRadius === undefined) {
-      currentOrbitRadius = currentPos.distanceTo(p.position);
+  // apply smooth radial damping and speed-coupled radius spring when stabilization is active
+  if (stabilization > 0) {
+    radialVelocity = currentVel.x * radialUnitX + currentVel.y * radialUnitY;
+    tangentialVelocity = currentVel.x * tangentUnitX + currentVel.y * tangentUnitY;
+
+    const currentSpeedAfterGravity = currentVel.length();
+    const tangentialFraction =
+      currentSpeedAfterGravity > 0.001
+        ? Math.abs(tangentialVelocity) / currentSpeedAfterGravity
+        : 1.0;
+    // fade out radial damping for near-dead-center inward dives so direct core hits still crash
+    const deadCenterFade =
+      radialVelocity < 0
+        ? Math.min(1, Math.max(0, tangentialFraction / (SPACESHIP_CORE_AVOIDANCE_DEAD_ZONE * 1.5)))
+        : 1.0;
+    const effectiveStabilization = stabilization * deadCenterFade;
+
+    const effectiveEntrySpeed = Math.max(entrySpeed, 0.001);
+    const effectiveEntryRadius = entryRadius ?? atmosphereRadius;
+    const speedRatio = Math.max(0, Math.min(1.0, currentSpeedAfterGravity / effectiveEntrySpeed));
+    const targetRadius = Math.max(crashRadius * 0.5, speedRatio * effectiveEntryRadius);
+
+    // unconditionally stable exponential damping removes radial bounce smoothly
+    const dampingFactor = Math.exp(-SPACESHIP_RADIAL_DAMPING_RATE * effectiveStabilization * dt);
+    let nextRadialVelocity = radialVelocity * dampingFactor;
+
+    // gentle spring pulls the Spaceship smoothly onto its speed-coupled orbital radius
+    const radiusError = targetRadius - initialDistance;
+    const springStrength =
+      1 - Math.exp(-SPACESHIP_RADIUS_SPRING_RATE * effectiveStabilization * dt);
+    nextRadialVelocity += radiusError * springStrength * SPACESHIP_RADIUS_SPRING_RATE * 0.12;
+
+    // prevent pushing outward past the Atmosphere edge during stabilized orbits
+    if (
+      effectiveStabilization > 0.3 &&
+      initialDistance >= atmosphereRadius &&
+      nextRadialVelocity > 0
+    ) {
+      nextRadialVelocity *= 1 - effectiveStabilization;
     }
 
-    currentOrbitRadius = currentOrbitRadius + (targetRadius - currentOrbitRadius) * Math.min(1.0, PLANETS_ORBIT_RADIUS_COUPLING_FACTOR * 5.0 * dt);
+    // redirect damped radial momentum into tangential speed while cancelling Euler energy growth
+    let nextTangentialVelocity = tangentialVelocity;
+    const preservedSpeed =
+      currentSpeedAfterGravity * (1 - effectiveStabilization) +
+      speedBeforeGravity * effectiveStabilization;
+    if (effectiveStabilization > 0 && preservedSpeed > 0.001) {
+      nextRadialVelocity = Math.max(-preservedSpeed, Math.min(preservedSpeed, nextRadialVelocity));
+      const nextTangentialSpeed = Math.sqrt(
+        Math.max(0, preservedSpeed * preservedSpeed - nextRadialVelocity * nextRadialVelocity),
+      );
+      const tangentialSign = tangentialVelocity >= 0 ? 1 : -1;
+      nextTangentialVelocity = nextTangentialSpeed * tangentialSign;
+    }
 
-    const omega = currentOrbitRadius > 0.001 ? (capturedSpeed / currentOrbitRadius) * orbitDirection : 0;
-    orbitAngle = (orbitAngle || 0) + omega * dt;
-
-    currentPos.set(
-      p.position.x + Math.cos(orbitAngle) * currentOrbitRadius,
-      p.position.y + Math.sin(orbitAngle) * currentOrbitRadius,
+    currentVel.set(
+      radialUnitX * nextRadialVelocity + tangentUnitX * nextTangentialVelocity,
+      radialUnitY * nextRadialVelocity + tangentUnitY * nextTangentialVelocity,
       0,
     );
-
-    const rVec = _v3.subVectors(currentPos, p.position);
-    const radius = Math.max(0.001, currentOrbitRadius);
-    const tangent = _v4.set(-rVec.y / radius * orbitDirection, rVec.x / radius * orbitDirection, 0);
-    currentVel.copy(tangent).multiplyScalar(capturedSpeed);
   }
 
-  for (let i = 0; i < planets.length; i++) {
-    if (annihilatedPlanets.has(i)) {
+  // apply steep-entry core avoidance deflection during descent (leaves near-dead-center hits fatal)
+  const speedBeforeAvoidance = currentVel.length();
+  radialVelocity = currentVel.x * radialUnitX + currentVel.y * radialUnitY;
+  tangentialVelocity = currentVel.x * tangentUnitX + currentVel.y * tangentUnitY;
+
+  if (
+    coreAvoidance > 0 &&
+    radialVelocity < 0 &&
+    speedBeforeAvoidance > 0.001 &&
+    Math.abs(tangentialVelocity) / speedBeforeAvoidance > SPACESHIP_CORE_AVOIDANCE_DEAD_ZONE
+  ) {
+    const bandThickness = Math.max(1.0, atmosphereRadius - crashRadius);
+    const coreProximity = Math.max(
+      0,
+      Math.min(1, (atmosphereRadius - initialDistance) / bandThickness),
+    );
+    const currentFlightAngle = Math.atan2(
+      -radialVelocity,
+      Math.max(0.001, Math.abs(tangentialVelocity)),
+    );
+    const clearance = Math.max(initialDistance - crashRadius * 0.7, 1.0);
+    const maxRotation =
+      (speedBeforeAvoidance / clearance) *
+      coreProximity *
+      coreProximity *
+      coreAvoidance *
+      SPACESHIP_CORE_AVOIDANCE_FACTOR *
+      dt;
+    const rotationAngle = Math.min(currentFlightAngle, maxRotation);
+    const nextFlightAngle = Math.max(0, currentFlightAngle - rotationAngle);
+    const tangentSign = tangentialVelocity >= 0 ? 1 : -1;
+
+    const deflectedRadial = -speedBeforeAvoidance * Math.sin(nextFlightAngle);
+    const deflectedTangential = speedBeforeAvoidance * Math.cos(nextFlightAngle) * tangentSign;
+
+    currentVel.set(
+      radialUnitX * deflectedRadial + tangentUnitX * deflectedTangential,
+      radialUnitY * deflectedRadial + tangentUnitY * deflectedTangential,
+      0,
+    );
+  }
+
+  // apply normalized atmospheric drag so wide and narrow Atmospheres decay at a consistent pace
+  const speedBeforeDrag = currentVel.length();
+  if (speedBeforeDrag > 0) {
+    const bandThickness = Math.max(1.0, atmosphereRadius - crashRadius);
+    const normalizedDepth = Math.max(
+      0,
+      Math.min(1, (atmosphereRadius - initialDistance) / bandThickness),
+    );
+    const scaledDepth = normalizedDepth * PLANETS_ATMOSPHERIC_DRAG_REFERENCE_DEPTH;
+    const dragDrop =
+      (scaledDepth * scaledDepth + PLANETS_ATMOSPHERIC_DRAG_FACTOR) *
+      difficulty.atmosphericDragMultiplier *
+      dt;
+    const speedAfterDrag = Math.max(0, speedBeforeDrag - dragDrop);
+    currentVel.multiplyScalar(speedAfterDrag / speedBeforeDrag);
+  }
+
+  // enforce global velocity cap
+  if (currentVel.length() > SOLAR_SYSTEM_VELOCITY_MAX) {
+    currentVel.normalize().multiplyScalar(SOLAR_SYSTEM_VELOCITY_MAX);
+  }
+
+  // advance position with both Spaceship velocity and planet velocity so orbit stays centered
+  currentPos.addScaledVector(currentVel, dt);
+  currentPos.addScaledVector(activePlanet.velocity, dt);
+
+  _relativeVector.subVectors(currentPos, activePlanet.position);
+  let nextDistance = _relativeVector.length();
+
+  // prevent Euler chord drift from pushing strongly stabilized orbits outside the Atmosphere
+  if (
+    stabilization >= SPACESHIP_ORBIT_LOCK_STABILIZATION_THRESHOLD &&
+    nextDistance > atmosphereRadius
+  ) {
+    _relativeVector.multiplyScalar(atmosphereRadius / nextDistance);
+    currentPos.copy(activePlanet.position).add(_relativeVector);
+    nextDistance = atmosphereRadius;
+  }
+
+  orbitAngle = Math.atan2(_relativeVector.y, _relativeVector.x);
+  currentOrbitRadius = nextDistance;
+  capturedSpeed = currentVel.length();
+
+  // check collisions against every active planet
+  let crashedIntoPlanet = false;
+  for (let index = 0; index < planets.length; index++) {
+    if (annihilatedPlanets.has(index)) {
       continue;
     }
-    const planet = planets[i];
-    const distSqToPlanet = currentPos.distanceToSquared(planet.position);
-    if (distSqToPlanet < planet.crashRadius * planet.crashRadius) {
+    const planet = planets[index];
+    if (planet.isDormant) {
+      continue;
+    }
+    const distanceSquaredToPlanet = currentPos.distanceToSquared(planet.position);
+    if (distanceSquaredToPlanet < planet.crashRadius * planet.crashRadius) {
       crashedIntoPlanet = true;
       break;
     }
+  }
+
+  // allow fast hyperbolic/un-stabilized trajectories to exit the Atmosphere naturally
+  const nextRadialDot = _relativeVector.x * currentVel.x + _relativeVector.y * currentVel.y;
+  const exitedAtmosphere =
+    !crashedIntoPlanet &&
+    stabilization < SPACESHIP_ORBIT_LOCK_STABILIZATION_THRESHOLD &&
+    nextDistance > atmosphereRadius * SPACESHIP_ATMOSPHERE_EXIT_MARGIN &&
+    nextRadialDot > 0;
+
+  if (exitedAtmosphere) {
+    // convert planet-relative orbital velocity back to world space for a kink-free exit
+    currentVel.add(activePlanet.velocity);
+    return {
+      orbitAngle: null,
+      orbitDirection,
+      capturedSpeed: null,
+      currentOrbitRadius: null,
+      steeringPlanetIndex: null,
+      orbitingPlanetIndex: null,
+      crashedIntoPlanet: false,
+      entryPhase: null,
+      entrySpeed: null,
+      entryRadius: null,
+      orbitOverspeedFactor: 0,
+    };
   }
 
   return {
@@ -424,15 +765,20 @@ export function calculateSimplifiedNextState(params: SpaceshipPhysicsParams): Sp
     steeringPlanetIndex: null,
     orbitingPlanetIndex: crashedIntoPlanet ? null : orbitingPlanetIndex,
     crashedIntoPlanet,
-    entryPhase,
+    entryPhase: 'orbiting',
     entrySpeed,
     entryRadius,
+    orbitOverspeedFactor: crashedIntoPlanet
+      ? 0
+      : computeOrbitOverspeedFactor(activePlanet, capturedSpeed, difficulty),
   };
 }
 
 /**
- * main orchestrator for Spaceship movement.
+ * Main orchestrator for Spaceship movement
+ *
  * Mutates currentPos and currentVel in place.
+ * @param params - simulation state parameters for the current frame
  */
 export function calculateNextState(params: SpaceshipPhysicsParams): SpaceshipMovementResult {
   if (params.orbitingPlanetIndex !== null) {
@@ -442,28 +788,355 @@ export function calculateNextState(params: SpaceshipPhysicsParams): SpaceshipMov
 }
 
 /**
- * check if the Spaceship has collided with the sun.
+ * Checks if the Spaceship has collided with the sun
+ * @param shipPos - Spaceship world position
+ * @param sunPos - sun world position
+ * @param sunRadius - current sun collision radius
  */
 export function checkSunCollision(shipPos: Vector3, sunPos: Vector3, sunRadius: number): boolean {
   return shipPos.distanceToSquared(sunPos) < sunRadius * sunRadius;
 }
 
 /**
- * check if the Spaceship should enter orbit around a nearby planet.
+ * Checks if the Spaceship should enter orbit around a nearby planet
+ * @param shipPos - Spaceship world position
+ * @param _shipVel - Spaceship world velocity (unused, kept for signature consistency)
+ * @param planets - array of celestial bodies in the system
+ * @param annihilatedPlanets - set of planet indices already Annihilated
  */
-export function checkOrbitCapture(shipPos: Vector3, shipVel: Vector3, planets: CelestialBodyData[], annihilatedPlanets: Set<number>): number | null {
-  for (let i = 0; i < planets.length; i++) {
-    const p = planets[i];
-    if (p.isSun || annihilatedPlanets.has(i)) {
+export function checkOrbitCapture(
+  shipPos: Vector3,
+  _shipVel: Vector3,
+  planets: CelestialBodyData[],
+  annihilatedPlanets: Set<number>,
+): number | null {
+  for (let index = 0; index < planets.length; index++) {
+    const body = planets[index];
+    if (body.isSun || annihilatedPlanets.has(index) || body.isDormant) {
       continue;
     }
 
-    const distSq = p.position.distanceToSquared(shipPos);
-    const bandDist = p.atmosphereRadius;
+    const distanceSquared = body.position.distanceToSquared(shipPos);
+    const atmosphereRadius = body.atmosphereRadius;
 
-    if (distSq <= bandDist * bandDist) {
-      return i;
+    if (distanceSquared <= atmosphereRadius * atmosphereRadius) {
+      return index;
     }
   }
   return null;
+}
+
+/**
+ * Parameters for computing the Easy-mode green release-timing Atmosphere hint
+ */
+export interface OrbitReleaseHintParams {
+  /** live world position of the Spaceship */
+  spaceshipPosition: Vector3;
+  /** live planet-relative orbital velocity of the Spaceship */
+  spaceshipVelocity: Vector3;
+  /** celestial bodies in the current solar system */
+  planets: CelestialBodyData[];
+  /** index of the planet currently being orbited */
+  orbitingPlanetIndex: number;
+  /** total number of regular planets (indices 1..totalPlanets) */
+  totalPlanets: number;
+  /** set of already Annihilated body indices */
+  annihilatedPlanets: Set<number>;
+  /** live world position of the target portal */
+  portalPosition: Vector3;
+  /** current physical radius of the expanding sun */
+  sunRadius: number;
+  /** active difficulty parameter profile */
+  difficulty: DifficultyParameters;
+}
+
+/**
+ * Computes how close the current orbital release trajectory is to hitting the next target
+ *
+ * Performs a lightweight, zero-allocation forward rollout simulating an immediate Annihilation
+ * boost against the predicted orbital position of the next active planet or Target Portal.
+ * Returns a normalized intensity in [0, 1] that ramps progressively into the optimal release window.
+ * @param params - live Spaceship, solar system, target portal, and difficulty parameters
+ */
+export function computeOrbitReleaseHintFactor(params: OrbitReleaseHintParams): number {
+  const {
+    spaceshipPosition,
+    spaceshipVelocity,
+    planets,
+    orbitingPlanetIndex,
+    totalPlanets,
+    annihilatedPlanets,
+    portalPosition,
+    sunRadius,
+    difficulty,
+  } = params;
+
+  const activePlanet = planets[orbitingPlanetIndex];
+  if (
+    orbitingPlanetIndex < 1 ||
+    orbitingPlanetIndex > totalPlanets ||
+    annihilatedPlanets.has(orbitingPlanetIndex) ||
+    !activePlanet?.isPlanet
+  ) {
+    return 0;
+  }
+
+  // locate the next unannihilated planet in sequence, or fall back to the Target Portal
+  let targetPlanet: CelestialBodyData | null = null;
+  const maxPlanetIndex = Math.min(totalPlanets, planets.length - 1);
+  for (let planetIndex = orbitingPlanetIndex + 1; planetIndex <= maxPlanetIndex; planetIndex++) {
+    const candidatePlanet = planets[planetIndex];
+    if (!annihilatedPlanets.has(planetIndex) && candidatePlanet?.isPlanet) {
+      targetPlanet = candidatePlanet;
+      break;
+    }
+  }
+
+  if (!targetPlanet && portalPosition.lengthSq() <= 0) {
+    return 0;
+  }
+
+  const targetCaptureRadius = targetPlanet
+    ? targetPlanet.atmosphereRadius
+    : PORTALS_PORTAL_SIZE + 2;
+
+  // derive initial world-space release state without mutating live vectors
+  _releaseHintPosition.copy(spaceshipPosition);
+  _releaseHintVelocity.copy(spaceshipVelocity).add(activePlanet.velocity);
+
+  const baseReleaseSpeed = _releaseHintVelocity.length();
+  if (baseReleaseSpeed <= 0.001) {
+    return 0;
+  }
+
+  const boostedSpeed = Math.min(
+    baseReleaseSpeed * difficulty.annihilationBoostMultiplier,
+    SOLAR_SYSTEM_VELOCITY_MAX,
+  );
+  _releaseHintVelocity.multiplyScalar(boostedSpeed / baseReleaseSpeed);
+
+  const initialTargetPosition = targetPlanet ? targetPlanet.position : portalPosition;
+  const initialDistanceToTarget = spaceshipPosition.distanceTo(initialTargetPosition);
+  const sunBody = planets[0]?.isSun ? planets[0] : null;
+  const outermostPlanet = planets[totalPlanets];
+
+  let minimumDistance = Number.POSITIVE_INFINITY;
+  let approachedTarget = false;
+
+  for (let stepIndex = 0; stepIndex < SPACESHIP_RELEASE_HINT_MAX_STEPS; stepIndex++) {
+    const elapsedTime = (stepIndex + 1) * SPACESHIP_RELEASE_HINT_STEP_DT;
+    _releaseHintPreviousPosition.copy(_releaseHintPosition);
+
+    // predict target world position at the current rollout step
+    if (targetPlanet) {
+      if (
+        targetPlanet.semiMajorAxis !== undefined &&
+        targetPlanet.semiMinorAxis !== undefined &&
+        targetPlanet.focusOffset !== undefined &&
+        targetPlanet.currentAngle !== undefined
+      ) {
+        const signedAngularVelocity =
+          (targetPlanet.orbitDirection ?? 1) * SOLAR_SYSTEM_PLANET_OMEGA;
+        getPlanetOrbitState(
+          targetPlanet.currentAngle + signedAngularVelocity * elapsedTime,
+          targetPlanet.semiMajorAxis,
+          targetPlanet.semiMinorAxis,
+          targetPlanet.focusOffset,
+          APP_SUN_POS,
+          _releaseHintTargetPosition,
+          _releaseHintTargetVelocity,
+          signedAngularVelocity,
+          targetPlanet.orbitRotation ?? 0,
+        );
+      } else {
+        _releaseHintTargetPosition
+          .copy(targetPlanet.position)
+          .addScaledVector(targetPlanet.velocity, elapsedTime);
+      }
+    } else if (
+      outermostPlanet &&
+      outermostPlanet.semiMajorAxis !== undefined &&
+      outermostPlanet.semiMinorAxis !== undefined &&
+      outermostPlanet.focusOffset !== undefined &&
+      outermostPlanet.currentAngle !== undefined
+    ) {
+      const signedAngularVelocity =
+        (outermostPlanet.orbitDirection ?? 1) * SOLAR_SYSTEM_PLANET_OMEGA;
+      getPlanetOrbitState(
+        outermostPlanet.currentAngle + signedAngularVelocity * elapsedTime,
+        outermostPlanet.semiMajorAxis,
+        outermostPlanet.semiMinorAxis,
+        outermostPlanet.focusOffset,
+        APP_SUN_POS,
+        _releaseHintAnchorPosition,
+        _releaseHintAnchorVelocity,
+        signedAngularVelocity,
+        outermostPlanet.orbitRotation ?? 0,
+      );
+      _releaseHintDirection.subVectors(_releaseHintAnchorPosition, APP_SUN_POS);
+      if (_releaseHintDirection.lengthSq() > 0.0001) {
+        _releaseHintDirection.normalize();
+      } else {
+        _releaseHintDirection.set(0, 1, 0);
+      }
+      _releaseHintTargetPosition
+        .copy(_releaseHintAnchorPosition)
+        .addScaledVector(
+          _releaseHintDirection,
+          outermostPlanet.atmosphereRadius + PORTALS_PORTAL_DIST_OFFSET,
+        );
+    } else {
+      _releaseHintTargetPosition.copy(portalPosition);
+    }
+
+    // accumulate softened gravity from the sun and target planet (with outer funnel assist)
+    _releaseHintAcceleration.set(0, 0, 0);
+    const currentSpeed = _releaseHintVelocity.length();
+
+    if (sunBody) {
+      _releaseHintRelative.subVectors(APP_SUN_POS, _releaseHintPosition);
+      const sunDistanceSquared = _releaseHintRelative.lengthSq();
+      const sunDistance = Math.sqrt(sunDistanceSquared);
+      if (sunDistance > 0.001) {
+        const sunGravity = computeSoftenedGravity(sunBody, sunDistanceSquared, difficulty);
+        _releaseHintDirection.copy(_releaseHintRelative).multiplyScalar(1 / sunDistance);
+        _releaseHintAcceleration.addScaledVector(_releaseHintDirection, sunGravity);
+      }
+    }
+
+    if (targetPlanet) {
+      _releaseHintRelative.subVectors(_releaseHintTargetPosition, _releaseHintPosition);
+      const targetDistanceSquared = _releaseHintRelative.lengthSq();
+      const targetDistance = Math.sqrt(targetDistanceSquared);
+      if (targetDistance > 0.001) {
+        const targetGravity = computeSoftenedGravity(
+          targetPlanet,
+          targetDistanceSquared,
+          difficulty,
+        );
+        _releaseHintDirection.copy(_releaseHintRelative).multiplyScalar(1 / targetDistance);
+        addAttenuatedPlanetGravity(
+          _releaseHintAcceleration,
+          _releaseHintDirection.x,
+          _releaseHintDirection.y,
+          targetGravity,
+          _releaseHintVelocity,
+          difficulty.orbitStabilization,
+        );
+
+        // include smoothstep perpendicular outer gravity funnel matching free-flight physics
+        const atmosphereRadius = targetPlanet.atmosphereRadius;
+        const funnelOuterRadius = atmosphereRadius * difficulty.outerFunnelRange;
+        if (
+          difficulty.outerFunnelStrength > 0 &&
+          difficulty.outerFunnelRange > 1.0 &&
+          targetDistance > atmosphereRadius &&
+          targetDistance < funnelOuterRadius &&
+          currentSpeed > 0.001
+        ) {
+          const normalizedProximity =
+            1 - (targetDistance - atmosphereRadius) / (funnelOuterRadius - atmosphereRadius);
+          const smoothWeight =
+            normalizedProximity * normalizedProximity * (3 - 2 * normalizedProximity);
+          const radialDot =
+            (_releaseHintPosition.x - _releaseHintTargetPosition.x) * _releaseHintVelocity.x +
+            (_releaseHintPosition.y - _releaseHintTargetPosition.y) * _releaseHintVelocity.y;
+          const approachWeight = radialDot <= 0 ? 1.0 : SPACESHIP_OUTER_FUNNEL_RECEDING_WEIGHT;
+          const centripetalScale = (currentSpeed * currentSpeed) / Math.max(targetDistance, 0.1);
+          const funnelAcceleration =
+            centripetalScale *
+            smoothWeight *
+            difficulty.outerFunnelStrength *
+            SPACESHIP_OUTER_FUNNEL_SCALE *
+            approachWeight;
+
+          let normalX = -_releaseHintVelocity.y / currentSpeed;
+          let normalY = _releaseHintVelocity.x / currentSpeed;
+          if (normalX * _releaseHintDirection.x + normalY * _releaseHintDirection.y < 0) {
+            normalX = -normalX;
+            normalY = -normalY;
+          }
+          _releaseHintAcceleration.x += normalX * funnelAcceleration;
+          _releaseHintAcceleration.y += normalY * funnelAcceleration;
+        }
+      }
+    }
+
+    // advance rollout velocity and position
+    _releaseHintVelocity.addScaledVector(_releaseHintAcceleration, SPACESHIP_RELEASE_HINT_STEP_DT);
+    if (_releaseHintVelocity.length() > SOLAR_SYSTEM_VELOCITY_MAX) {
+      _releaseHintVelocity.normalize().multiplyScalar(SOLAR_SYSTEM_VELOCITY_MAX);
+    }
+    _releaseHintPosition.addScaledVector(_releaseHintVelocity, SPACESHIP_RELEASE_HINT_STEP_DT);
+
+    // compute closest distance from the step segment to the predicted target center
+    const segmentDeltaX = _releaseHintPosition.x - _releaseHintPreviousPosition.x;
+    const segmentDeltaY = _releaseHintPosition.y - _releaseHintPreviousPosition.y;
+    const segmentLengthSquared = segmentDeltaX * segmentDeltaX + segmentDeltaY * segmentDeltaY;
+    let projectionFraction = 0;
+    if (segmentLengthSquared > 0.00001) {
+      projectionFraction =
+        ((_releaseHintTargetPosition.x - _releaseHintPreviousPosition.x) * segmentDeltaX +
+          (_releaseHintTargetPosition.y - _releaseHintPreviousPosition.y) * segmentDeltaY) /
+        segmentLengthSquared;
+      projectionFraction = Math.max(0, Math.min(1, projectionFraction));
+    }
+    const closestX = _releaseHintPreviousPosition.x + segmentDeltaX * projectionFraction;
+    const closestY = _releaseHintPreviousPosition.y + segmentDeltaY * projectionFraction;
+    const segmentDistance = Math.hypot(
+      closestX - _releaseHintTargetPosition.x,
+      closestY - _releaseHintTargetPosition.y,
+    );
+
+    if (segmentDistance < initialDistanceToTarget - 1.0) {
+      approachedTarget = true;
+    }
+    if (segmentDistance < minimumDistance) {
+      minimumDistance = segmentDistance;
+    }
+
+    // abort on sun collision so crashing trajectories never glow green before reaching the target
+    if (_releaseHintPosition.distanceToSquared(APP_SUN_POS) < sunRadius * sunRadius) {
+      if (minimumDistance > targetCaptureRadius) {
+        return 0;
+      }
+      break;
+    }
+
+    // stop early once the trajectory has clearly passed its closest approach
+    if (stepIndex > 4 && segmentDistance > minimumDistance + targetCaptureRadius * 2) {
+      break;
+    }
+  }
+
+  if (!approachedTarget) {
+    return 0;
+  }
+
+  const outerHintRadius =
+    targetCaptureRadius +
+    Math.max(
+      targetCaptureRadius * SPACESHIP_RELEASE_HINT_MARGIN_MULTIPLIER,
+      SPACESHIP_RELEASE_HINT_MIN_MARGIN,
+    );
+
+  if (minimumDistance >= outerHintRadius) {
+    return 0;
+  }
+
+  // ramp smoothly through the outer lead-in margin and peak at dead center
+  if (minimumDistance <= targetCaptureRadius) {
+    const insideProgress = 1 - minimumDistance / Math.max(targetCaptureRadius, 0.1);
+    const smoothInside = insideProgress * insideProgress * (3 - 2 * insideProgress);
+    return (
+      SPACESHIP_RELEASE_HINT_CAPTURE_FLOOR +
+      (1 - SPACESHIP_RELEASE_HINT_CAPTURE_FLOOR) * smoothInside
+    );
+  }
+
+  const approachProgress =
+    1 -
+    (minimumDistance - targetCaptureRadius) / Math.max(outerHintRadius - targetCaptureRadius, 0.1);
+  const smoothApproach = approachProgress * approachProgress * (3 - 2 * approachProgress);
+  return SPACESHIP_RELEASE_HINT_CAPTURE_FLOOR * smoothApproach;
 }

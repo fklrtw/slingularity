@@ -10,44 +10,68 @@
   font-size: min(1.2em, 3vw);
 }
 
-.hud-minimap-border {
-  position: absolute;
-  top: max(env(safe-area-inset-top), var(--spacing-inset));
-  right: max(env(safe-area-inset-right), var(--spacing-inset));
-  /* minimap height and width are set by JavaScript */
-  width: var(--minimap-width);
-  height: var(--minimap-height);
-  border: 2px solid var(--theme-primary);
-  border-radius: var(--border-radius-md);
-  box-shadow: var(--shadow-primary-large);
-  background: transparent;
-  z-index: 10000;
-}
-
-.hud-stats-container {
+/* slim full-width top cockpit canopy bar */
+.hud-cockpit-bar {
   position: absolute;
   top: max(env(safe-area-inset-top), var(--spacing-inset));
   left: max(env(safe-area-inset-left), var(--spacing-inset));
+  right: max(env(safe-area-inset-right), var(--spacing-inset));
+  height: clamp(68px, 11vh, 96px);
+  display: flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  background: transparent;
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--border-radius-panel);
+  box-shadow: var(--shadow-panel);
+  pointer-events: none;
+  will-change: opacity;
+}
+
+/* subtle glowing cockpit corner accents */
+.hud-cockpit-bar::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--border-radius-panel);
+  border-top: var(--ui-corner-width) solid var(--ui-border-strong);
+  border-left: var(--ui-corner-width) solid var(--ui-border-strong);
+  clip-path: polygon(
+    0 0,
+    var(--ui-corner-size) 0,
+    var(--ui-corner-size) var(--ui-corner-size),
+    0 var(--ui-corner-size)
+  );
   pointer-events: none;
 }
 
-.hud-stats-table {
-  border-collapse: collapse;
+.hud-cockpit-bar::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--border-radius-panel);
+  border-bottom: var(--ui-corner-width) solid var(--ui-border-strong);
+  border-right: var(--ui-corner-width) solid var(--ui-border-strong);
+  clip-path: polygon(
+    calc(100% - var(--ui-corner-size)) calc(100% - var(--ui-corner-size)),
+    100% calc(100% - var(--ui-corner-size)),
+    100% 100%,
+    calc(100% - var(--ui-corner-size)) 100%
+  );
+  pointer-events: none;
 }
 
-.hud-stats-table td {
-  padding: 2px 6px;
-  vertical-align: baseline;
-}
-
-.hud-stats-table .hud-label {
-  text-align: right;
-  opacity: 0.8;
-}
-
-.hud-stats-table .hud-value {
-  text-align: left;
-  font-weight: bold;
+/* horizontal instruments strip spanning the cockpit canopy bar */
+.hud-cockpit-instruments-strip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: var(--spacing-gap-sm);
+  padding: var(--spacing-gap-sm);
+  box-sizing: border-box;
+  background: var(--ui-panel-bg);
+  font-size: clamp(10px, 1.35vh, 15px);
 }
 
 .hud-common {
@@ -57,98 +81,282 @@
   text-transform: uppercase;
 }
 
-.hud-level-info {
+.hud-micro-label {
+  font-size: 0.62em;
+  line-height: 1.1;
+  opacity: 0.78;
+}
+
+.hud-instrument-bay {
+  background: var(--ui-bay-bg);
+  border: var(--ui-border-width) solid var(--ui-divider);
+  border-radius: var(--border-radius-sm);
+  padding: 4px 8px;
+  box-sizing: border-box;
+}
+
+/* dedicated level bay */
+.hud-level-bay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: clamp(72px, 7vw, 108px);
+  padding: 4px 12px;
+  flex-shrink: 0;
+}
+
+/* status bay: planets and difficulty preset badge */
+.hud-status-bay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-width: clamp(104px, 11vw, 152px);
+  padding: 4px 14px;
+  flex-shrink: 0;
+}
+
+.hud-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.hud-level-value {
+  font-size: 1.25em;
   font-weight: bold;
-  font-size: 1.4em;
+  line-height: 1;
 }
 
-.hud-planets-count {
-  opacity: 0.7;
-  vertical-align: middle;
-  margin-left: 1vw;
+.hud-planets-value {
+  font-size: 1.05em;
+  font-weight: bold;
+  line-height: 1;
+  opacity: 0.9;
 }
 
-.hud-fps {
-  opacity: 0.5;
-  margin-top: 0.2vh;
+.hud-difficulty-badge {
+  font-size: 0.72em;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid currentColor;
+  text-shadow: none;
 }
 
-.hud-score {
-  margin-top: 0.8vh;
+.hud-difficulty-badge--easy {
+  color: var(--hud-difficulty-easy);
+  background: var(--hud-difficulty-easy-bg);
+}
+
+.hud-difficulty-badge--normal {
+  color: var(--hud-difficulty-normal);
+  background: var(--hud-difficulty-normal-bg);
+}
+
+.hud-difficulty-badge--hard {
+  color: var(--hud-difficulty-hard);
+  background: var(--hud-difficulty-hard-bg);
+}
+
+.hud-difficulty-badge--custom {
+  color: var(--hud-difficulty-custom);
+  background: var(--hud-difficulty-custom-bg);
+}
+
+.hud-demo-badge {
+  font-size: 0.72em;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: var(--border-radius-sm);
+  border: var(--ui-border-width) solid var(--hud-demo-badge);
+  color: var(--hud-demo-badge);
+  background: var(--hud-demo-badge-bg);
+  cursor: pointer;
+  text-shadow: none;
+  transition:
+    background var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.hud-demo-badge:hover {
+  background: var(--ui-control-hover-bg);
+  box-shadow: var(--shadow-primary);
+}
+
+/* centered score and distance telemetry bays */
+.hud-telemetry-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-width: clamp(92px, 10vw, 136px);
+  padding: 4px 14px;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.hud-score-value {
+  font-size: 1.2em;
+  font-weight: bold;
+  line-height: 1.05;
   color: var(--theme-highlight);
 }
 
-.hud-distance {
-  opacity: 0.6;
-  margin-top: 0.4vh;
+.hud-distance-value {
+  font-size: 1em;
+  line-height: 1.05;
+  opacity: 0.9;
 }
 
-.hud-gauge-group {
-  margin-top: 1.5vh;
-  width: min(180px, 40vw);
+/* SVG 180-degree velocity arc dial */
+.hud-velocity-bay {
+  width: clamp(104px, 14vh, 144px);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 12px;
 }
 
-.hud-gauge-label {
-  margin-bottom: 0.4vh;
+.hud-velocity-dial {
+  position: relative;
+  width: 100%;
+}
+
+.hud-velocity-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.hud-velocity-track {
+  fill: none;
+  stroke: var(--theme-primary-dim);
+  stroke-width: 6;
+  stroke-linecap: butt;
+}
+
+.hud-velocity-stop-0 {
+  stop-color: var(--hud-velocity-0);
+}
+
+.hud-velocity-stop-33 {
+  stop-color: var(--hud-velocity-33);
+}
+
+.hud-velocity-stop-66 {
+  stop-color: var(--hud-velocity-66);
+}
+
+.hud-velocity-stop-100 {
+  stop-color: var(--hud-velocity-100);
+}
+
+.hud-velocity-fill {
+  fill: none;
+  stroke: url(#hud-velocity-gradient);
+  stroke-width: 6;
+  stroke-linecap: butt;
+  filter: drop-shadow(0 0 4px var(--hud-velocity-0));
+  transition: stroke-dashoffset 0.1s ease-out;
+}
+
+.hud-velocity-tick {
+  stroke: var(--hud-tick-color);
+  stroke-width: 1.5;
+}
+
+.hud-velocity-readout {
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.hud-velocity-value {
+  font-size: 1.05em;
+  font-weight: bold;
+  line-height: 1;
+}
+
+/* wide ticked sun expansion hazard bar */
+.hud-sun-bay {
+  flex: 1;
+  min-width: 90px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
 }
 
 .hud-sun-label {
   color: var(--theme-warning);
+  text-shadow: var(--shadow-warning);
 }
 
-.hud-gauge-bg {
-  width: 100%;
-  height: 4px;
+.hud-sun-gauge-track {
   position: relative;
-}
-
-.hud-sun-gauge-bg {
+  width: 100%;
+  height: 10px;
   background: var(--theme-warning-dim);
-}
-
-.hud-vel-gauge-bg {
-  background: var(--theme-primary-dim);
-}
-
-.hud-gauge-fill {
-  width: 0%;
-  height: 100%;
-  transition: width 0.1s ease-out;
+  border: 1px solid var(--hud-sun-tick-color);
+  box-sizing: border-box;
 }
 
 .hud-sun-gauge-fill {
+  width: 0%;
+  height: 100%;
   background: var(--theme-warning);
   box-shadow: var(--shadow-warning);
+  transition: width 0.1s ease-out;
 }
 
-.hud-vel-gauge-fill {
-  background: var(--theme-primary);
-  box-shadow: var(--shadow-primary);
+.hud-sun-gauge-ticks {
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent calc(10% - 1px),
+    var(--hud-sun-tick-color) calc(10% - 1px),
+    var(--hud-sun-tick-color) 10%
+  );
+  pointer-events: none;
 }
 
-.hud-ship-marker {
+.hud-spaceship-marker {
   position: absolute;
   left: 0%;
   top: -4px;
   bottom: -4px;
   width: 2px;
   background: var(--theme-primary);
-  box-shadow: 0 0 5px var(--theme-primary);
+  box-shadow: 0 0 6px var(--theme-primary);
   z-index: 2;
   transition: left 0.1s ease-out;
   display: none;
 }
 
-.hud-vel-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
+.hud-hidden {
+  display: none;
 }
 
-.hud-vel-text {
-  opacity: 0.8;
+.hud-icon-glyph {
+  font-size: inherit;
 }
 
+/* bottom-left restart and settings controls */
 .hud-controls-container {
   position: absolute;
   bottom: max(env(safe-area-inset-bottom), var(--spacing-inset));
@@ -164,47 +372,100 @@
 }
 
 .hud-control-button {
-  background: var(--bg-panel-dark);
-  border: 1px solid var(--theme-primary);
+  background: var(--ui-control-bg);
+  border: var(--ui-border-width) solid var(--ui-border);
   color: var(--theme-primary);
-  width: 3.5rem;
-  height: 3.5rem;
+  width: 3.25rem;
+  height: 3.25rem;
   cursor: pointer;
   border-radius: var(--border-radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
+  box-shadow: var(--shadow-panel);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .hud-icon-button {
-  font-size: 1.8rem;
+  font-size: 1.65rem;
   letter-spacing: 0;
   line-height: 1;
 }
 
 .hud-control-button:hover {
-  background: var(--theme-primary);
-  color: #000;
+  background: var(--ui-control-hover-bg);
+  border-color: var(--ui-border-strong);
+  box-shadow: var(--shadow-primary);
 }
 
+/* bottom-right debug overlay above attribution */
 .hud-debug-container {
   position: absolute;
-  bottom: calc(max(env(safe-area-inset-bottom), var(--spacing-inset)) + 1em);
+  bottom: calc(max(env(safe-area-inset-bottom), var(--spacing-inset)) + 3.5em);
   right: max(env(safe-area-inset-right), var(--spacing-inset));
   text-align: right;
   pointer-events: none;
 }
 
+/* debug level jump form, re-enables pointer events inside the click-through container */
+.hud-debug-level-form {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-gap-sm);
+  margin-bottom: var(--spacing-gap-sm);
+  padding: var(--spacing-bay-padding);
+  background: var(--ui-panel-bg);
+  border: var(--ui-border-width) solid var(--ui-divider);
+  border-radius: var(--border-radius-sm);
+  font-size: 0.7em;
+  pointer-events: auto;
+}
+
+.hud-debug-level-input {
+  width: 4em;
+  padding: 2px 4px;
+  background: var(--ui-control-bg);
+  border: var(--ui-border-width) solid var(--ui-border-muted);
+  border-radius: var(--border-radius-sm);
+  color: var(--text-main);
+  font: inherit;
+}
+
+.hud-debug-level-input:focus {
+  outline: none;
+  border-color: var(--ui-border-strong);
+  box-shadow: var(--shadow-primary);
+}
+
+.hud-debug-level-button {
+  width: auto;
+  height: auto;
+  padding: 2px 8px;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hud-debug-copy-button {
+  border-color: var(--ui-border-strong);
+}
+
 .hud-debug-content {
-  opacity: 0.8;
+  opacity: 0.9;
   text-transform: none;
-  background: var(--bg-panel-dark);
-  padding: 10px;
+  background: var(--ui-panel-bg);
+  border: var(--ui-border-width) solid var(--ui-divider);
+  padding: var(--spacing-bay-padding);
   border-radius: var(--border-radius-sm);
   font-size: 0.7em;
 }
 
+/* bottom-right attribution and links */
 .hud-disclaimer {
   position: absolute;
   bottom: max(env(safe-area-inset-bottom), var(--spacing-inset));
@@ -227,3 +488,45 @@
   pointer-events: auto;
 }
 
+/* compact spacing for narrow viewports */
+@media (max-width: 720px) {
+  .hud-cockpit-bar {
+    height: 62px;
+  }
+
+  .hud-cockpit-instruments-strip {
+    gap: 4px;
+    padding: 4px;
+    font-size: 9px;
+  }
+
+  .hud-instrument-bay {
+    padding: 3px 5px;
+  }
+
+  .hud-level-bay {
+    min-width: 46px;
+    padding: 3px 6px;
+  }
+
+  .hud-status-bay {
+    gap: 8px;
+    min-width: 80px;
+    padding: 3px 6px;
+  }
+
+  .hud-telemetry-cell {
+    min-width: 60px;
+    padding: 3px 6px;
+  }
+
+  .hud-velocity-bay {
+    width: 78px;
+    padding: 2px 5px;
+  }
+
+  .hud-sun-bay {
+    min-width: 56px;
+    padding: 4px 6px;
+  }
+}

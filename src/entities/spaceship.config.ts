@@ -68,35 +68,96 @@ export const SPACESHIP_COCKPIT_LIGHT = {
   position: { x: 0, y: 0.8, z: 0.8 },
 };
 /**
- * Speed at which the Spaceship model visually rotates to align with velocity
- * Unit: lerp factor (0-1).
+ * Frame-rate-independent exponential smoothing rate for free-flight Spaceship orientation
+ * Unit: 1/second. Constraints: must be positive.
  */
-export const SPACESHIP_STEER_ROTATION_SPEED = 0.1;
+export const SPACESHIP_STEER_ROTATION_RATE = 18.0;
 /**
- * Angle above which an approach is considered a "steep entry"
- * Unit: degrees. Constraints: range [0, 90].
+ * Base acceleration scale for the smooth outer gravity funnel outside a planet's Atmosphere
+ * Unit: multiplier relative to centripetal acceleration at current speed and distance.
  */
-export const SPACESHIP_STEER_STEEP_THRESHOLD = 35.0;
+export const SPACESHIP_OUTER_FUNNEL_SCALE = 0.85;
 /**
- * Multiplier for steering force when entering from a shallow angle
- * Unit: multiplier.
+ * Weight applied to the outer gravity funnel when the Spaceship is moving away from the planet
+ * Unit: ratio (0-1). Lower values let escaping trajectories depart more cleanly.
  */
-export const SPACESHIP_STEER_SHALLOW_FACTOR = 5.0;
+export const SPACESHIP_OUTER_FUNNEL_RECEDING_WEIGHT = 0.25;
 /**
- * Multiplier for steering force after passing a planet for steep entries
- * Unit: multiplier. Constraints: higher = tighter spiral.
+ * Exponential radial velocity damping rate scaled by orbitStabilization inside the Atmosphere
+ * Unit: 1/second. Constraints: must be positive.
  */
-export const SPACESHIP_STEER_STEEP_HOOK_FACTOR = 8.0;
+export const SPACESHIP_RADIAL_DAMPING_RATE = 10.0;
 /**
- * Artificial centripetal multiplier for the steep entry dive
- * Unit: multiplier. Constraints: higher = sharper U-turn deeper in atmosphere.
+ * Smooth radial spring rate steering the Spaceship toward its speed-coupled orbit radius
+ * Unit: 1/second. Constraints: must be positive.
  */
-export const SPACESHIP_ARTIFICIAL_HOOK_FACTOR = 1.0;
+export const SPACESHIP_RADIUS_SPRING_RATE = 8.0;
 /**
- * Number of frames ahead to look for atmospheric intersection
- * Unit: frames. Constraints: must be positive.
+ * Deflection gain applied to steep off-center descents when coreAvoidance is enabled
+ * Unit: multiplier. Constraints: higher = stronger curve around planet core.
  */
-export const SPACESHIP_PRE_ENTRY_STEPS = 50;
+export const SPACESHIP_CORE_AVOIDANCE_FACTOR = 2.6;
+/**
+ * Tangential speed fraction below which core avoidance fades out for near-direct core impacts
+ * Unit: ratio (0-1).
+ */
+export const SPACESHIP_CORE_AVOIDANCE_DEAD_ZONE = 0.12;
+/**
+ * Margin beyond Atmosphere radius at which an outgoing Spaceship exits orbital capture smoothly
+ * Unit: multiplier relative to Atmosphere radius.
+ */
+export const SPACESHIP_ATMOSPHERE_EXIT_MARGIN = 1.02;
+/**
+ * Orbit stabilization threshold at or above which an orbit is locked inside the Atmosphere
+ * Unit: ratio (0-1). Below this threshold fast trajectories can spiral out and escape.
+ */
+export const SPACESHIP_ORBIT_LOCK_STABILIZATION_THRESHOLD = 0.8;
+/**
+ * Speed ratio relative to the planet's bound circular speed at atmosphereRadius where the overspeed warning starts
+ * Prevents false positives on Planet 1's safe starting orbit at 0.92 * atmosphereRadius.
+ */
+export const SPACESHIP_ORBIT_OVERSPEED_START_RATIO = 1.05;
+/**
+ * Speed ratio relative to the planet's bound circular speed at atmosphereRadius where the overspeed warning peaks
+ * Unit: multiplier. At or above this ratio orbitOverspeedFactor clamps to 1.0.
+ */
+export const SPACESHIP_ORBIT_OVERSPEED_FULL_RATIO = 1.35;
+/**
+ * Physics time step used when simulating the Easy-mode release-timing preview rollout
+ * Unit: physics seconds. Constraints: must be positive.
+ */
+export const SPACESHIP_RELEASE_HINT_STEP_DT = 0.015;
+/**
+ * Maximum number of forward rollout steps evaluated for the Easy-mode release-timing aid
+ * Unit: step count. Constraints: must be a positive integer.
+ */
+export const SPACESHIP_RELEASE_HINT_MAX_STEPS = 64;
+/**
+ * Outer lead-in margin multiplier relative to the target capture radius for the green release hint
+ * Unit: multiplier. Constraints: must be non-negative.
+ */
+export const SPACESHIP_RELEASE_HINT_MARGIN_MULTIPLIER = 1.25;
+/**
+ * Minimum outer lead-in margin in game units for small targets like the Target Portal
+ * Unit: game units. Constraints: must be non-negative.
+ */
+export const SPACESHIP_RELEASE_HINT_MIN_MARGIN = 55.0;
+/**
+ * Minimum green release hint intensity at the outer edge of the target capture radius
+ * Unit: ratio (0-1). Ramps smoothly from this floor at the capture edge to 1.0 at dead center.
+ */
+export const SPACESHIP_RELEASE_HINT_CAPTURE_FLOOR = 0.65;
+/**
+ * Maximum total secondary-body gravity relative to the active planet's gravity while orbiting
+ * Prevents the sun or passing Comets from ripping an orbiting Spaceship out of its orbit.
+ */
+export const SPACESHIP_SECONDARY_GRAVITY_MAX_RATIO = 0.08;
+/**
+ * Attenuation applied to the along-velocity (speed-boosting) component of planet gravity
+ * Scaled by orbitStabilization: 0.9 removes 90% of unnatural dive boost in Easy while keeping
+ * 100% of perpendicular curving and full Newtonian energy conservation in Hard.
+ */
+export const SPACESHIP_PARALLEL_GRAVITY_DAMPING = 0.9;
 /**
  * Velocity magnitude squared below which orientation updates are skipped
  * Unit: units squared.

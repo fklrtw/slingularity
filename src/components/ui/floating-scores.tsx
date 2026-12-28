@@ -1,10 +1,11 @@
-import React, { useRef } from 'react';
 import { Text } from '@react-three/drei';
+import type React from 'react';
+import { useRef } from 'react';
 import type { Group } from 'three';
-import { useGameStore, type FloatingScore } from '../../store';
 import { APP_FONT_URL } from '../../app.config';
+import { type TextRef, useFloatingScoreEffects } from '../../hooks/use-floating-score-effects';
 import { useThemeColors } from '../../hooks/use-theme-colors';
-import { useFloatingScoreEffects, type TextRef } from '../../hooks/use-floating-score-effects';
+import { type FloatingScore, useGameStore } from '../../store';
 
 /**
  * Individual animated score item
@@ -12,7 +13,13 @@ import { useFloatingScoreEffects, type TextRef } from '../../hooks/use-floating-
  * renders a 3D text group.
  * delegates animation and lifecycle management to useFloatingScoreEffects.
  */
-function FloatingScoreItem({ score, onComplete }: { score: FloatingScore, onComplete: (id: number) => void }) {
+function FloatingScoreItem({
+  score,
+  onComplete,
+}: {
+  score: FloatingScore;
+  onComplete: (id: number) => void;
+}) {
   const groupRef = useRef<Group>(null);
   const mainTextRef = useRef<TextRef>(null);
   const multTextRef = useRef<TextRef>(null);
@@ -67,22 +74,17 @@ function FloatingScoreItem({ score, onComplete }: { score: FloatingScore, onComp
  * Renders 3D text indicators in world space whenever points are awarded.
  */
 export function FloatingScores() {
-  const floatingScores = useGameStore(s => s.floatingScores);
-  const removeFloatingScore = useGameStore(s => s.removeFloatingScore);
+  const floatingScores = useGameStore((s) => s.floatingScores);
+  const removeFloatingScore = useGameStore((s) => s.removeFloatingScore);
 
   return (
     <group>
       {/* PRE-WARM: Force shader compilation early to prevent frame drops */}
-      <Text
-        visible={false}
-        font={APP_FONT_URL}
-        fontSize={0.01}
-        position={[0, 0, -1000]}
-      >
+      <Text visible={false} font={APP_FONT_URL} fontSize={0.01} position={[0, 0, -1000]}>
         WARMUP
       </Text>
 
-      {floatingScores.map(s => (
+      {floatingScores.map((s) => (
         <FloatingScoreItem key={s.id} score={s} onComplete={removeFloatingScore} />
       ))}
     </group>

@@ -1,10 +1,7 @@
-import React from 'react';
-import { useGameStore } from '../../store';
 import { sfx } from '../../audio/sfx-proxy';
-import {
-  TEXT_GAME_OVER_HEADER,
-  TEXT_RESTART_BTN,
-} from '../../text.config';
+import { DIFFICULTY_PRESET_LABELS } from '../../difficulty.config';
+import { useGameStore } from '../../store';
+import { TEXT_GAME_OVER_HEADER, TEXT_RESTART_BTN } from '../../text.config';
 import './game-over-screen.css';
 
 /**
@@ -14,10 +11,11 @@ import './game-over-screen.css';
  * Shows the reason for failure, high scores, and a restart button.
  */
 export function GameOverScreen() {
-  const gameOver = useGameStore(s => s.gameOver);
-  const gameOverReason = useGameStore(s => s.gameOverReason);
-  const highScores = useGameStore(s => s.highScores);
-  const resetGame = useGameStore(s => s.resetGame);
+  const gameOver = useGameStore((s) => s.gameOver);
+  const gameOverReason = useGameStore((s) => s.gameOverReason);
+  const highScores = useGameStore((s) => s.highScores);
+  const difficultyPreset = useGameStore((s) => s.settings.difficultyPreset);
+  const resetGame = useGameStore((s) => s.resetGame);
 
   if (!gameOver) {
     return null;
@@ -25,33 +23,28 @@ export function GameOverScreen() {
 
   return (
     <div className="game-over-screen-container">
-      <h1 className="game-over-screen-common game-over-screen-header">
-        {TEXT_GAME_OVER_HEADER}
-      </h1>
-      <p className="game-over-screen-common game-over-screen-reason">
-        {gameOverReason}
-      </p>
+      <h1 className="game-over-screen-common game-over-screen-header">{TEXT_GAME_OVER_HEADER}</h1>
+      <p className="game-over-screen-common game-over-screen-reason">{gameOverReason}</p>
 
       <div className="game-over-screen-scores-container">
-        <h2 className="game-over-screen-common game-over-screen-scores-header">High scores</h2>
+        <h2 className="game-over-screen-common game-over-screen-scores-header">
+          High scores ({DIFFICULTY_PRESET_LABELS[difficultyPreset]})
+        </h2>
         <div className="game-over-screen-common game-over-screen-scores-list">
-          All-time:
-          {' '}
-          {highScores.allTime}
+          All-time: {highScores.allTime}
           <br />
-          At level finish:
-          {' '}
-          {highScores.atLevelFinish}
+          At level finish: {highScores.atLevelFinish}
           <br />
-          In stable orbit:
-          {' '}
-          {highScores.inStableOrbit}
+          In stable orbit: {highScores.inStableOrbit}
         </div>
       </div>
 
       <button
         onClick={() => {
-          if (useGameStore.getState().settings.sfxEnabled || useGameStore.getState().settings.musicEnabled) {
+          if (
+            useGameStore.getState().settings.sfxEnabled ||
+            useGameStore.getState().settings.musicEnabled
+          ) {
             sfx.init();
           }
           if (useGameStore.getState().settings.sfxEnabled) {

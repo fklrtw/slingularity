@@ -1,16 +1,11 @@
-import React, { useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import type { Mesh, PointLight } from 'three';
-import { AdditiveBlending, Color, DoubleSide, SphereGeometry, CircleGeometry } from 'three';
+import { AdditiveBlending, CircleGeometry, Color, DoubleSide, SphereGeometry } from 'three';
 import { APP_SUN_POS } from '../app.config';
 import { useSunEffects } from '../hooks/use-sun-effects';
 import { useThemeColors } from '../hooks/use-theme-colors';
 import { useGameStore } from '../store';
-import {
-  SUN_GLOW_LAYERS,
-  SUN_GLOW_SHADER,
-  SUN_LIGHT,
-  SUN_SHADER,
-} from './sun.config';
+import { SUN_GLOW_LAYERS, SUN_GLOW_SHADER, SUN_LIGHT, SUN_SHADER } from './sun.config';
 
 /**
  * Sun vertex shader
@@ -32,6 +27,9 @@ export const sunVertexShader = `
 
 /**
  * Sun fragment shader
+ *
+ * Renders turbulent 3D fBM solar granulation, subtle sunspot pockets, physically
+ * inspired limb darkening, and a soft coronal Fresnel rim.
  */
 export const sunFragmentShader = `
     uniform vec3 uColor;
@@ -41,25 +39,80 @@ export const sunFragmentShader = `
     varying vec3 vNormal;
     varying vec3 vViewDir;
 
+    // precision-safe 3D hash for seamless spherical solar plasma
+    float sunHash31(vec3 inputPoint) {
+        vec3 hashedPoint = fract(inputPoint * 0.1031);
+        hashedPoint += dot(hashedPoint, hashedPoint.zyx + 31.32);
+        return fract((hashedPoint.x + hashedPoint.y) * hashedPoint.z);
+    }
+
+    float sunNoise3D(vec3 coordinates) {
+        vec3 cellIndex = floor(coordinates);
+        vec3 cellFraction = fract(coordinates);
+        vec3 smoothFraction = cellFraction * cellFraction * (3.0 - 2.0 * cellFraction);
+
+        float corner000 = sunHash31(cellIndex);
+        float corner100 = sunHash31(cellIndex + vec3(1.0, 0.0, 0.0));
+        float corner010 = sunHash31(cellIndex + vec3(0.0, 1.0, 0.0));
+        float corner110 = sunHash31(cellIndex + vec3(1.0, 1.0, 0.0));
+        float corner001 = sunHash31(cellIndex + vec3(0.0, 0.0, 1.0));
+        float corner101 = sunHash31(cellIndex + vec3(1.0, 0.0, 1.0));
+        float corner011 = sunHash31(cellIndex + vec3(0.0, 1.0, 1.0));
+        float corner111 = sunHash31(cellIndex + vec3(1.0, 1.0, 1.0));
+
+        float blendX00 = mix(corner000, corner100, smoothFraction.x);
+        float blendX10 = mix(corner010, corner110, smoothFraction.x);
+        float blendX01 = mix(corner001, corner101, smoothFraction.x);
+        float blendX11 = mix(corner011, corner111, smoothFraction.x);
+
+        return mix(
+            mix(blendX00, blendX10, smoothFraction.y),
+            mix(blendX01, blendX11, smoothFraction.y),
+            smoothFraction.z
+        );
+    }
+
+    float sunFbm3D(vec3 coordinates) {
+        float accumulated = 0.0;
+        float amplitude = 0.5;
+        for (int octaveIndex = 0; octaveIndex < 4; octaveIndex++) {
+            accumulated += amplitude * sunNoise3D(coordinates);
+            coordinates = coordinates.yzx * 2.08 + vec3(9.3, 17.1, 4.7);
+            amplitude *= 0.5;
+        }
+        return accumulated;
+    }
+
     void main() {
-        // Create a more organic, fluid pattern by mixing coordinates
-        float noise1 = sin(vPosition.y * ${SUN_SHADER.band1_freq.toFixed(1)} + time * ${SUN_SHADER.band1_speed.toFixed(1)});
-        float noise2 = sin(vPosition.x * ${SUN_SHADER.band2_freq.toFixed(1)} + vPosition.y * 0.5 - time * ${SUN_SHADER.band2_speed.toFixed(2)});
-        
-        float pattern1 = noise1 * 0.5 + 0.5;
-        float pattern2 = noise2 * 0.5 + 0.5;
-        
-        float s1 = smoothstep(${SUN_SHADER.step1.toFixed(2)} - 0.2, ${SUN_SHADER.step1.toFixed(2)} + 0.2, pattern1);
-        float s2 = smoothstep(${SUN_SHADER.step2.toFixed(2)} - 0.15, ${SUN_SHADER.step2.toFixed(2)} + 0.15, pattern2);
-        
-        vec3 finalColor = mix(uColor, uColor * ${SUN_SHADER.shade1.toFixed(2)}, s1);
-        finalColor = mix(finalColor, vec3(1.0, 1.0, 0.7) * uColor, s2 * ${SUN_SHADER.shade2.toFixed(1)});
-        
-        float fresnel = pow(1.0 - max(0.0, dot(vNormal, vViewDir)), ${SUN_SHADER.rim_pow.toFixed(1)});
-        vec3 rimColor = mix(uColor, vec3(1.0), 0.4);
-        vec3 rim = rimColor * smoothstep(${SUN_SHADER.rim_step.toFixed(2)} - 0.15, ${SUN_SHADER.rim_step.toFixed(2)} + 0.15, fresnel) * ${SUN_SHADER.rim_mult.toFixed(1)};
-        
-        gl_FragColor = vec4(finalColor + rim, 1.0);
+        vec3 unitPosition = normalize(vPosition);
+        float flowTime = time * ${SUN_SHADER.band1_speed.toFixed(2)};
+
+        // domain-warped 3D granulation cells and subtle magnetic flare filaments
+        vec3 baseCoordinates = unitPosition * ${(SUN_SHADER.band1_freq * 2.1).toFixed(1)} + vec3(flowTime * 0.25, -flowTime * 0.18, flowTime * 0.12);
+        float warpField = sunFbm3D(baseCoordinates + vec3(3.1, 5.7, 1.9));
+        float granulation = sunFbm3D(baseCoordinates + vec3(warpField * 1.4) - vec3(0.0, flowTime * 0.22, 0.0));
+        float fineCells = sunFbm3D(unitPosition * ${(SUN_SHADER.band2_freq * 6.5).toFixed(1)} + vec3(flowTime * 0.35, flowTime * 0.2, -flowTime * 0.28));
+
+        float plasmaIntensity = clamp(granulation * 0.68 + fineCells * 0.32, 0.0, 1.0);
+        float hotGranules = smoothstep(0.48, 0.86, plasmaIntensity);
+        float coolSpots = smoothstep(0.42, 0.16, granulation);
+
+        // physically inspired solar limb darkening
+        float centerFactor = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
+        float limbDarkening = pow(centerFactor, 0.55);
+
+        vec3 hotCoreColor = mix(uColor, vec3(1.0, 0.97, 0.84), 0.68);
+        vec3 deepPlasmaColor = uColor * ${SUN_SHADER.shade1.toFixed(2)};
+        vec3 surfaceColor = mix(uColor, deepPlasmaColor, coolSpots * 0.72);
+        surfaceColor = mix(surfaceColor, hotCoreColor, hotGranules * ${SUN_SHADER.shade2.toFixed(2)});
+        surfaceColor *= (0.62 + 0.52 * limbDarkening);
+
+        // soft coronal Fresnel rim glow
+        float fresnel = pow(1.0 - centerFactor, ${SUN_SHADER.rim_pow.toFixed(1)});
+        vec3 rimColor = mix(uColor, vec3(1.0, 0.96, 0.88), 0.45);
+        vec3 rim = rimColor * smoothstep(0.25, 0.92, fresnel) * ${SUN_SHADER.rim_mult.toFixed(1)};
+
+        gl_FragColor = vec4(surfaceColor + rim, 1.0);
     }
 `;
 
@@ -97,13 +150,13 @@ export function Sun() {
   const coreRef = useRef<Mesh>(null);
   const glowRefs = useRef<(Mesh | null)[]>([]);
   const themeColors = useThemeColors();
-  const shaderQuality = useGameStore(s => s.settings.shaders);
-  const detailLevel = useGameStore(s => s.settings.detailLevel);
-  const sunRemnant = useGameStore(s => s.sunRemnant);
-  const sunStatus = useGameStore(s => s.sunStatus);
+  const shaderQuality = useGameStore((s) => s.settings.shaders);
+  const detailLevel = useGameStore((s) => s.settings.detailLevel);
+  const sunRemnant = useGameStore((s) => s.sunRemnant);
+  const sunStatus = useGameStore((s) => s.sunStatus);
 
   const sharedSphereGeo = useMemo(() => {
-    const segments = detailLevel === 'high' ? 128 : (detailLevel === 'medium' ? 64 : 32);
+    const segments = detailLevel === 'high' ? 128 : detailLevel === 'medium' ? 64 : 32;
     const geo = new SphereGeometry(1, segments, segments);
     geo.computeBoundingSphere();
     if (geo.boundingSphere) {
@@ -113,7 +166,7 @@ export function Sun() {
   }, [detailLevel]);
 
   const sharedCircleGeo = useMemo(() => {
-    const segments = detailLevel === 'high' ? 128 : (detailLevel === 'medium' ? 64 : 32);
+    const segments = detailLevel === 'high' ? 128 : detailLevel === 'medium' ? 64 : 32;
     const geo = new CircleGeometry(1, segments);
     geo.computeBoundingSphere();
     if (geo.boundingSphere) {
@@ -139,22 +192,26 @@ export function Sun() {
     };
   }, [themeColors.themeHighlight, sunRemnant]);
 
-  const glowUniformsList = useMemo(() => SUN_GLOW_LAYERS.map((layer) => {
-    let color: string | Color = themeColors.themeHighlight;
-    if (sunRemnant === 'white-dwarf') {
-      color = '#aaddff';
-    } else if (sunRemnant === 'neutron-star') {
-      color = '#aa00ff';
-    } else if (sunRemnant === 'black-hole') {
-      color = '#330055'; // Dark purple/black hole accretion disk
-    }
+  const glowUniformsList = useMemo(
+    () =>
+      SUN_GLOW_LAYERS.map((layer) => {
+        let color: string | Color = themeColors.themeHighlight;
+        if (sunRemnant === 'white-dwarf') {
+          color = '#aaddff';
+        } else if (sunRemnant === 'neutron-star') {
+          color = '#aa00ff';
+        } else if (sunRemnant === 'black-hole') {
+          color = '#330055'; // Dark purple/black hole accretion disk
+        }
 
-    return {
-      uColor: { value: new Color(color) },
-      time: { value: 0 },
-      opacity: { value: layer.opacity },
-    };
-  }), [themeColors.themeHighlight, sunRemnant]);
+        return {
+          uColor: { value: new Color(color) },
+          time: { value: 0 },
+          opacity: { value: layer.opacity },
+        };
+      }),
+    [themeColors.themeHighlight, sunRemnant],
+  );
 
   // delegate visual logic to hook
   useSunEffects({
@@ -179,10 +236,7 @@ export function Sun() {
         shadow-bias={SUN_LIGHT.shadowBias}
       />
 
-      <mesh
-        ref={coreRef}
-        geometry={sharedSphereGeo}
-      >
+      <mesh ref={coreRef} geometry={sharedSphereGeo}>
         {(() => {
           if (shaderQuality !== 'off') {
             return (
@@ -202,12 +256,7 @@ export function Sun() {
       {/* luminance rings (atmospheric glow layers) */}
       {SUN_GLOW_LAYERS.map((layer, i) => {
         return (
-          <mesh
-            key={i}
-            ref={el => glowRefs.current[i] = el}
-            geometry={sharedCircleGeo}
-          >
-            {/* eslint-disable-next-line @stylistic/multiline-ternary */}
+          <mesh key={i} ref={(el) => (glowRefs.current[i] = el)} geometry={sharedCircleGeo}>
             {shaderQuality === 'advanced' ? (
               <shaderMaterial
                 transparent

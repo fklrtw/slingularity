@@ -12,7 +12,8 @@ export const TEXT_AUDIO_PROMPT_HEADER = 'Enable Audio?';
  * Text for the audio prompt
  * Displayed in the start screen before the game starts.
  */
-export const TEXT_AUDIO_PROMPT_TEXT = 'This game features procedural music and sound effects. Would you like to enable audio? (This will load additional assets).';
+export const TEXT_AUDIO_PROMPT_TEXT =
+  'This game features procedural music and sound effects. Would you like to enable audio? (This will load additional assets).';
 /**
  * Label for the audio prompt yes button
  */
@@ -31,7 +32,8 @@ export const TEXT_OBJECTIVE_HEADER = 'Objective';
  * Detailed game objective text
  * Explains mechanics and goals to the player.
  */
-export const TEXT_OBJECTIVE_TEXT = 'Slingshot between planets to reach the end of the level.\n\nEnter the portal at the solar system boundary to advance.\n\nAvoid the expanding sun, it will consume everything.\n\nDon\'t run out of score!';
+export const TEXT_OBJECTIVE_TEXT =
+  "Capture a planet's Atmosphere, then Annihilate it to slingshot your Spaceship forward.\n\nReach the portal beyond the outermost planet to advance. Skip planets for bigger score multipliers.\n\nOutrun the expanding sun before it swallows the portal, and watch out for Comets.\n\nScore drains over time and distance—keep moving to maximize your points!";
 /**
  * Header for the controls section
  * Displayed in the start screen.
@@ -39,14 +41,14 @@ export const TEXT_OBJECTIVE_TEXT = 'Slingshot between planets to reach the end o
 export const TEXT_CONTROLS_HEADER = 'Controls';
 /**
  * Label for the primary action control
- * Space key or mouse click.
+ * Space key, mouse click, or touch tap.
  */
-export const TEXT_CONTROL_SPACE = '[Space / Click]';
+export const TEXT_CONTROL_SPACE = '[Space / Click / Tap]';
 /**
  * Description for the primary action
- * Releasing orbit or annihilating.
+ * Annihilating the next planet and boosting out of its Atmosphere.
  */
-export const TEXT_CONTROL_SPACE_DESC = 'Release orbit / Annihilate';
+export const TEXT_CONTROL_SPACE_DESC = 'Annihilate planet & boost';
 /**
  * Label for the restart control
  * R key.
@@ -93,16 +95,6 @@ export const TEXT_LAST_PLANET_HEADER = 'Portal reached';
  */
 export const TEXT_NEXT_LEVEL_BTN = 'Travel to next level [Space]';
 /**
- * Failure reason: lost in space
- * Displayed when player drifts away from all planets.
- */
-export const TEXT_REASON_LOST_IN_SPACE = 'Lost in space';
-/**
- * Failure reason: no score
- * Displayed when score reaches zero.
- */
-export const TEXT_REASON_NO_SCORE = 'No score left';
-/**
  * Failure reason: portal consumed
  * Displayed when the sun reaches the portal before the player.
  */
@@ -118,8 +110,13 @@ export const TEXT_REASON_SUN_CRASH = 'You fell into the sun.';
  */
 export const TEXT_REASON_PLANET_CRASH = 'You crashed into a planet.';
 /**
+ * HUD label for the current difficulty preset
+ * Displayed in the bottom-left cockpit instrument cluster.
+ */
+export const TEXT_HUD_DIFFICULTY = 'Difficulty';
+/**
  * HUD label for the current level
- * Displayed in the top UI bar.
+ * Displayed in the bottom-left cockpit instrument cluster.
  */
 export const TEXT_HUD_LEVEL = 'Level';
 /**
@@ -162,5 +159,49 @@ export const TEXT_LOADING_TIPS = [
   'Tip: Atmospheric drag slows you down and pulls you inward. Do not spiral too deep!',
   'Tip: The sun expands constantly. Plan your route quickly before it reaches the portal!',
   'Tip: Comets move extremely fast in eccentric orbits. Target them for high-value captures!',
-  'Tip: Entering portals at shallow angles provides smoother circular orbital captures.'
+  'Tip: Entering portals at shallow angles provides smoother circular orbital captures.',
 ];
+
+/**
+ * Label of the debug HUD button that jumps to the entered level
+ * Displayed next to the level input in the debug overlay.
+ */
+export const TEXT_HUD_DEBUG_LEVEL_APPLY = 'Jump';
+
+/**
+ * Label of the debug HUD button that copies profiling stats to the clipboard
+ * Displayed in the debug overlay bar.
+ */
+export const TEXT_HUD_DEBUG_COPY_STATS = 'Copy stats';
+
+/**
+ * Label of the debug HUD button that copies structured Demo Player diagnostics as JSON
+ * Displayed next to Copy stats in the debug overlay bar.
+ */
+export const TEXT_HUD_DEBUG_COPY_DEMO_LOG = 'Copy demo log';
+
+/**
+ * Temporary confirmation label shown after copying debug profiling stats
+ * Replaces the copy button label briefly after a successful click.
+ */
+export const TEXT_HUD_DEBUG_COPIED = 'Copied!';
+
+/**
+ * HUD badge label shown when the Demo Player autopilot is active
+ */
+export const TEXT_HUD_DEMO = 'Demo';
+
+/**
+ * Tooltip title for the clickable Demo Player HUD badge
+ */
+export const TEXT_HUD_DEMO_TITLE = 'Demo active — click or press Space / R to play';
+
+/**
+ * Label for the dedicated button on the Start Screen that launches Demo Mode
+ */
+export const TEXT_START_DEMO_BTN = 'Watch demo';
+
+/**
+ * Tooltip for the HUD button that returns to the Start Screen
+ */
+export const TEXT_RETURN_TO_START_HINT = 'Return to start screen';

@@ -1,11 +1,12 @@
-import chroma from 'chroma-js';
-import { renderHook } from '@testing-library/react';
 import type * as FiberType from '@react-three/fiber';
-import { useFrame, type RenderCallback } from '@react-three/fiber';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { type RenderCallback, useFrame } from '@react-three/fiber';
+import { renderHook } from '@testing-library/react';
+import chroma from 'chroma-js';
 import { Color, type Mesh, type PointLight, ShaderMaterial, Vector3 } from 'three';
-import { useSunEffects, getSunColor } from './use-sun-effects';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SUN_CORE_SIZE, SUN_GLOW_LAYERS } from '../entities/sun.config';
+import { useGameStore } from '../store';
+import { getSunColor, useSunEffects } from './use-sun-effects';
 
 // Mock @react-three/fiber
 vi.mock('@react-three/fiber', () => ({
@@ -26,10 +27,10 @@ vi.mock('../store', () => {
   };
   return {
     useGameStore: Object.assign(
-      vi.fn(selector => selector(state)),
+      vi.fn((selector) => selector(state)),
       {
         getState: vi.fn(() => state),
-      }
+      },
     ),
   };
 });
@@ -63,43 +64,54 @@ describe('useSunEffects', () => {
     const coreRef = {
       current: {
         scale: new Vector3(),
-        material: new ShaderMaterial({ uniforms: { uColor: { value: new Color() }, time: { value: 0 } } })
-      }
+        material: new ShaderMaterial({
+          uniforms: { uColor: { value: new Color() }, time: { value: 0 } },
+        }),
+      },
     } as unknown as React.RefObject<Mesh>;
     const glowRefs = { current: [] } as React.RefObject<(Mesh | null)[]>;
 
-    renderHook(() => useSunEffects({
-      lightRef,
-      coreRef,
-      glowRefs,
-      sunColorScale: mockScale,
-    }));
+    renderHook(() =>
+      useSunEffects({
+        lightRef,
+        coreRef,
+        glowRefs,
+        sunColorScale: mockScale,
+      }),
+    );
 
     vi.spyOn(performance, 'now').mockReturnValue(123000);
     frameCallback({} as unknown as FiberType.RootState, 0.016);
 
     expect(coreRef.current?.scale.x).toBe(10); // from mock store
-    expect((coreRef.current?.material as ShaderMaterial).uniforms.time.value).toBe(123);
+    expect((coreRef.current?.material as ShaderMaterial | undefined)?.uniforms.time.value).toBe(
+      123,
+    );
   });
 
   it('should update all glow layers proportionally', () => {
     const lightRef = { current: null } as React.RefObject<PointLight | null>;
     const coreRef = { current: null } as React.RefObject<Mesh | null>;
 
-    const mockGlow = () => ({
-      scale: new Vector3(),
-      material: new ShaderMaterial({ uniforms: { uColor: { value: new Color() }, time: { value: 0 } } })
-    }) as unknown as Mesh;
+    const mockGlow = () =>
+      ({
+        scale: new Vector3(),
+        material: new ShaderMaterial({
+          uniforms: { uColor: { value: new Color() }, time: { value: 0 } },
+        }),
+      }) as unknown as Mesh;
 
     const layers = [mockGlow(), mockGlow()];
     const glowRefs = { current: layers } as React.RefObject<(Mesh | null)[]>;
 
-    renderHook(() => useSunEffects({
-      lightRef,
-      coreRef,
-      glowRefs,
-      sunColorScale: mockScale,
-    }));
+    renderHook(() =>
+      useSunEffects({
+        lightRef,
+        coreRef,
+        glowRefs,
+        sunColorScale: mockScale,
+      }),
+    );
 
     vi.spyOn(performance, 'now').mockReturnValue(0);
     frameCallback({} as unknown as FiberType.RootState, 0.016);
@@ -108,5 +120,56 @@ describe('useSunEffects', () => {
       const expectedScale = 10 * (SUN_GLOW_LAYERS[i].size / SUN_CORE_SIZE);
       expect(mesh.scale.x).toBeCloseTo(expectedScale, 2);
     });
+  });
+
+  it('should scale sun color against live portalPosition when initialized', () => {
+    const livePortalState = {
+      sunRadius: 20,
+      lastPlanetDist: 500,
+      portalPosition: new Vector3(0, 20, 0),
+      isPortalInitialized: true,
+      resetCounter: 0,
+      sunStatus: 'normal',
+      sunRemnant: null,
+      gameOver: false,
+      settingsMenuOpen: false,
+      creditsMenuOpen: false,
+    };
+    const mockGetState = vi.mocked(useGameStore.getState);
+    const previousImplementation = mockGetState.getMockImplementation();
+    mockGetState.mockReturnValue(
+      livePortalState as unknown as ReturnType<typeof useGameStore.getState>,
+    );
+
+    const lightRef = { current: { color: new Color() } } as React.RefObject<PointLight>;
+    const coreRef = {
+      current: {
+        scale: new Vector3(),
+        material: new ShaderMaterial({
+          uniforms: { uColor: { value: new Color() }, time: { value: 0 } },
+        }),
+      },
+    } as unknown as React.RefObject<Mesh>;
+    const glowRefs = { current: [] } as React.RefObject<(Mesh | null)[]>;
+
+    renderHook(() =>
+      useSunEffects({
+        lightRef,
+        coreRef,
+        glowRefs,
+        sunColorScale: mockScale,
+      }),
+    );
+
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    frameCallback({} as unknown as FiberType.RootState, 0.016);
+
+    // sunRadius (20) matches live portal distance (20) -> 100% -> '#00ff00'
+    expect(lightRef.current.color.getHexString()).toBe('00ff00');
+
+    // restore default mock implementation for subsequent tests
+    if (previousImplementation) {
+      mockGetState.mockImplementation(previousImplementation);
+    }
   });
 });

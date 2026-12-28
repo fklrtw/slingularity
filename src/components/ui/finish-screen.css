@@ -4,7 +4,7 @@
   left: 0;
   width: 100%;
   height: 100%;
-  background-color: var(--bg-overlay);
+  background-color: var(--ui-overlay-bg);
   z-index: 10001;
   color: var(--theme-primary);
   display: flex;
@@ -27,12 +27,46 @@
 }
 
 .finish-screen-stats-container {
-  margin: 4vh 0;
+  position: relative;
+  margin: 3vh 0;
   text-align: center;
-  border: 1px solid var(--theme-primary);
-  padding: 4vh;
-  border-radius: var(--border-radius-md);
-  background-color: var(--theme-primary-soft);
+  background-color: var(--ui-panel-bg);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--border-radius-panel);
+  padding: 3.5vh 4vw;
+  box-shadow: var(--shadow-panel);
+}
+
+.finish-screen-stats-container::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--border-radius-panel);
+  border-top: var(--ui-corner-width) solid var(--ui-border-strong);
+  border-left: var(--ui-corner-width) solid var(--ui-border-strong);
+  clip-path: polygon(
+    0 0,
+    var(--ui-corner-size) 0,
+    var(--ui-corner-size) var(--ui-corner-size),
+    0 var(--ui-corner-size)
+  );
+  pointer-events: none;
+}
+
+.finish-screen-stats-container::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--border-radius-panel);
+  border-bottom: var(--ui-corner-width) solid var(--ui-border-strong);
+  border-right: var(--ui-corner-width) solid var(--ui-border-strong);
+  clip-path: polygon(
+    calc(100% - var(--ui-corner-size)) calc(100% - var(--ui-corner-size)),
+    100% calc(100% - var(--ui-corner-size)),
+    100% 100%,
+    calc(100% - var(--ui-corner-size)) 100%
+  );
+  pointer-events: none;
 }
 
 .finish-screen-score {
@@ -43,17 +77,25 @@
 
 .finish-screen-best {
   font-size: min(1em, 3vw);
-  opacity: 0.8;
+  color: var(--text-secondary);
 }
 
 .finish-screen-button {
-  background: var(--theme-primary);
-  color: var(--text-inverse);
-  border: none;
-  padding: 2vh 4vw;
+  background: var(--ui-control-active-bg);
+  color: var(--theme-primary);
+  border: var(--ui-border-width) solid var(--ui-border-strong);
+  padding: 1.8vh 4vw;
   font-size: min(1.2em, 4vw);
   cursor: pointer;
   border-radius: var(--border-radius-sm);
   font-weight: bold;
   box-shadow: var(--shadow-button);
+  transition:
+    background var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.finish-screen-button:hover {
+  background: var(--ui-control-hover-bg);
+  box-shadow: var(--shadow-primary-large);
 }

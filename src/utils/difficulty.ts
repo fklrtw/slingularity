@@ -10,7 +10,12 @@
  * @param limit Limit for value (min/max respectively
  * @param halfLife Half life to get to the limit
  */
-export function scaleAsymptotic(level: number, start: number, limit: number, halfLife: number): number {
+export function scaleAsymptotic(
+  level: number,
+  start: number,
+  limit: number,
+  halfLife: number,
+): number {
   if (level <= 1) {
     return start;
   }

@@ -1,20 +1,22 @@
-import React from 'react';
-import { useGameStore } from '../../store';
 import { sfx } from '../../audio/sfx-proxy';
+import { useGameStore } from '../../store';
 
 interface SettingToggleProps {
-  value: boolean
-  onChange: (value: boolean) => void
-  className?: string
+  value: boolean;
+  onChange: (value: boolean) => void;
+  className?: string;
+  ariaLabel?: string;
 }
 
-export function SettingToggle({ value, onChange, className = '' }: SettingToggleProps) {
+export function SettingToggle({ value, onChange, className = '', ariaLabel }: SettingToggleProps) {
   return (
     <button
+      type="button"
+      aria-label={ariaLabel}
       className={`setting-dropdown ${className}`.trim()}
       data-active={value}
-      onClick={(e) => {
-        e.stopPropagation();
+      onClick={(event) => {
+        event.stopPropagation();
         if (useGameStore.getState().settings.sfxEnabled) {
           sfx.playUIClick();
         }

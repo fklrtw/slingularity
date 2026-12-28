@@ -1,3 +1,25 @@
+import type { DifficultyPreset } from './difficulty.config';
+
+/**
+ * Per-difficulty music scale and velocity-mapped tempo configuration
+ */
+export interface MusicPresetConfig {
+  /** Base Strudel scale used for ambient background patterns */
+  BASE_SCALE: string;
+  /** Strudel scale used for orbit capture cues without skips */
+  ORBIT_SCALE: string;
+  /** Strudel scale used for planet skip cues */
+  SKIP_SCALE: string;
+  /** Strudel scale used for level victory cues */
+  VICTORY_SCALE: string;
+  /** Strudel scale used for game over chord cues */
+  GAMEOVER_SCALE: string;
+  /** Minimum tempo in beats per minute at or below MIN_VELOCITY */
+  MIN_BPM: number;
+  /** Maximum tempo in beats per minute at or above MAX_VELOCITY */
+  MAX_BPM: number;
+}
+
 export const AUDIO_CONFIG = {
   MUSIC: {
     SCALES: {
@@ -6,9 +28,54 @@ export const AUDIO_CONFIG = {
       ORBIT: 'Eb:major',
       SKIP: 'G:major',
     },
+    PRESETS: {
+      // warm airy lydian drift with slower tempo bounds for easy difficulty
+      easy: {
+        BASE_SCALE: 'C:lydian',
+        ORBIT_SCALE: 'G:major',
+        SKIP_SCALE: 'D:major',
+        VICTORY_SCALE: 'C:lydian',
+        GAMEOVER_SCALE: 'A:minor',
+        MIN_BPM: 54,
+        MAX_BPM: 72,
+      },
+      // original balanced c minor soundtrack preserved for normal difficulty
+      normal: {
+        BASE_SCALE: 'C:minor',
+        ORBIT_SCALE: 'Eb:major',
+        SKIP_SCALE: 'G:major',
+        VICTORY_SCALE: 'C:major',
+        GAMEOVER_SCALE: 'C:minor',
+        MIN_BPM: 60,
+        MAX_BPM: 80,
+      },
+      // dramatic melodic d minor soundtrack with gently faster tempo bounds for hard difficulty
+      hard: {
+        BASE_SCALE: 'D:minor',
+        ORBIT_SCALE: 'F:major',
+        SKIP_SCALE: 'A:major',
+        VICTORY_SCALE: 'D:major',
+        GAMEOVER_SCALE: 'D:minor',
+        MIN_BPM: 64,
+        MAX_BPM: 84,
+      },
+      // experimental polyrhythmic dorian soundtrack for custom difficulty
+      custom: {
+        BASE_SCALE: 'C:dorian',
+        ORBIT_SCALE: 'F:major',
+        SKIP_SCALE: 'Bb:major',
+        VICTORY_SCALE: 'C:major',
+        GAMEOVER_SCALE: 'C:minor',
+        MIN_BPM: 60,
+        MAX_BPM: 80,
+      },
+    } satisfies Record<DifficultyPreset, MusicPresetConfig>,
     TEMPO: {
+      MIN_VELOCITY: 400,
+      MAX_VELOCITY: 1000,
       MIN_BPM: 60,
-      VELOCITY_DIVISOR: 8,
+      MAX_BPM: 80,
+      CPS_CHANGE_THRESHOLD: 0.02,
     },
   },
   SFX: {

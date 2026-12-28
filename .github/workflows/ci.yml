@@ -25,7 +25,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: 'npm'
+          cache: "npm"
 
       - name: Install dependencies
         run: npm ci
@@ -34,7 +34,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Run linting
-        run: npx eslint .
+        run: npx biome check .
 
       - name: Run tests
         run: npm test -- --run

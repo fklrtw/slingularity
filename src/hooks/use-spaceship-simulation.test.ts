@@ -1,19 +1,23 @@
 import { renderHook } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useSpaceshipSimulation } from './use-spaceship-simulation';
-import { useSpaceshipPhysics } from './use-spaceship-physics';
-import { useSpaceshipEffects } from './use-spaceship-effects';
 import type { Group } from 'three';
-import { Vector3, Mesh } from 'three';
+import { Mesh, Vector3 } from 'three';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SystemRefData } from '../entities/solar-system';
+import { useSpaceshipEffects } from './use-spaceship-effects';
+import { useSpaceshipPhysics } from './use-spaceship-physics';
+import { useSpaceshipSimulation } from './use-spaceship-simulation';
 
 // Mock dependencies
 vi.mock('./use-spaceship-physics', () => ({
-  useSpaceshipPhysics: vi.fn()
+  useSpaceshipPhysics: vi.fn(),
 }));
 
 vi.mock('./use-spaceship-effects', () => ({
-  useSpaceshipEffects: vi.fn()
+  useSpaceshipEffects: vi.fn(),
+}));
+
+vi.mock('./use-demo-player', () => ({
+  useDemoPlayer: vi.fn(),
 }));
 
 describe('useSpaceshipSimulation', () => {
@@ -36,8 +40,14 @@ describe('useSpaceshipSimulation', () => {
 
     vi.mocked(useSpaceshipPhysics).mockReturnValue({
       posRef: mockPosRef,
+      prevPosRef: mockPosRef,
       velRef: mockVelRef,
+      orbitAngleRef: { current: null },
+      orbitDirectionRef: { current: -1 },
+      capturedSpeedRef: { current: null },
       currentOrbitRadiusRef: mockCurrentOrbitRadiusRef as { current: number | null },
+      entrySpeedRef: { current: null },
+      entryRadiusRef: { current: null },
       triggerBoostRef: mockTriggerBoostRef as { current: boolean },
       crashedIntoPlanetRef: mockCrashedIntoPlanetRef as { current: boolean },
     });
@@ -55,7 +65,7 @@ describe('useSpaceshipSimulation', () => {
       initialOrbitDirection: 1,
       systemRef: { current: { planets: [] } } as unknown as React.RefObject<SystemRefData>,
       spaceshipRef: { current: new Mesh() } as unknown as React.RefObject<Mesh | null>,
-      resetCounter: 0
+      resetCounter: 0,
     };
 
     const { result } = renderHook(() => useSpaceshipSimulation(props));
@@ -64,6 +74,7 @@ describe('useSpaceshipSimulation', () => {
     expect(useSpaceshipPhysics).toHaveBeenCalledWith(props);
     expect(useSpaceshipEffects).toHaveBeenCalledWith({
       posRef: mockPosRef,
+      prevPosRef: mockPosRef,
       velRef: mockVelRef,
       systemRef: props.systemRef,
       spaceshipRef: props.spaceshipRef,

@@ -1,94 +1,93 @@
-import { Line } from '@react-three/drei';
-import React, { useRef, useMemo } from 'react';
-import { Vector3 } from 'three';
+import { useEffect, useMemo } from 'react';
+import { BufferAttribute, BufferGeometry } from 'three';
 import { APP_SUN_POS } from '../../app.config';
 import {
+  PLANETS_ORBIT_LINE_DASH_SIZE,
+  PLANETS_ORBIT_LINE_GAP_SIZE,
   PLANETS_ORBIT_LINE_OPACITY,
-  PLANETS_ORBIT_LINE_WIDTH,
+  PLANETS_ORBIT_LINE_SEGMENTS,
 } from '../../entities/planet.config';
 import type { SystemRefData } from '../../entities/solar-system';
-import { useGameStore } from '../../store';
+import {
+  buildOrbitLinesBufferData,
+  useOrbitLinesEffects,
+} from '../../hooks/use-orbit-lines-effects';
 import { useThemeColors } from '../../hooks/use-theme-colors';
-import { useOrbitLinesEffects } from '../../hooks/use-orbit-lines-effects';
+import { useGameStore } from '../../store';
 
 interface OrbitLinesProps {
-  systemData: SystemRefData
+  systemData: SystemRefData;
 }
 
 /**
  * OrbitLines component
  *
- * Renders the elliptical paths followed by all active planets.
- * Delegates high-frequency visibility management to useOrbitLinesEffects.
+ * Renders the elliptical orbital paths for all active planets and Comets in a
+ * single merged dashed LineSegments draw call using per-vertex colors.
+ * Delegates ~15 Hz annihilation compaction to useOrbitLinesEffects.
+ * @param props - Solar system data for the current level
  */
 export function OrbitLines({ systemData }: OrbitLinesProps) {
-  const resetCounter = useGameStore(s => s.resetCounter);
+  const resetCounter = useGameStore((state) => state.resetCounter);
   const { themePrimaryDim } = useThemeColors();
-  const lineRefs = useRef<(React.ElementRef<typeof Line> | null)[]>([]);
 
-  // delegate visibility state synchronization to the hook
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  useOrbitLinesEffects({ systemData, lineRefs: lineRefs as unknown as React.RefObject<(any | null)[]> });
-
-  // generate static elliptical points once per level reset
-  const planetPaths = useMemo(() => {
+  // pre-allocate merged source and active GPU buffers once per level reset
+  const bufferData = useMemo(() => {
     if (!systemData || systemData.counter !== resetCounter) {
-      return [];
+      return null;
     }
-
-    return systemData.planets.map((p, i) => {
-      if (p.isSun) {
-        return null;
-      }
-
-      const points = [];
-      const segments = 128;
-      const semiMajor = p.semiMajorAxis || 0;
-      const semiMinor = p.semiMinorAxis || 0;
-      const focusOffset = p.focusOffset || 0;
-
-      for (let j = 0; j <= segments; j++) {
-        const angle = (j / segments) * Math.PI * 2;
-        points.push(new Vector3(
-          Math.cos(angle) * semiMajor - focusOffset,
-          Math.sin(angle) * semiMinor,
-          0,
-        ));
-      }
-
-      return {
-        id: p.id,
-        index: i,
-        points,
-        color: p.color || themePrimaryDim,
-      };
-    });
+    return buildOrbitLinesBufferData(
+      systemData.planets,
+      themePrimaryDim,
+      PLANETS_ORBIT_LINE_SEGMENTS,
+    );
   }, [systemData, resetCounter, themePrimaryDim]);
 
-  return (
-    <group position={APP_SUN_POS}>
-      {planetPaths.map((path) => {
-        if (!path) {
-          return null;
-        }
+  // bind the active typed arrays to a single shared BufferGeometry
+  const geometry = useMemo(() => {
+    if (!bufferData) {
+      return null;
+    }
+    const mergedGeometry = new BufferGeometry();
+    mergedGeometry.setAttribute('position', new BufferAttribute(bufferData.positions, 3));
+    mergedGeometry.setAttribute('color', new BufferAttribute(bufferData.colors, 4));
+    mergedGeometry.setAttribute('lineDistance', new BufferAttribute(bufferData.lineDistances, 1));
+    mergedGeometry.setDrawRange(0, bufferData.initialVertexCount);
+    return mergedGeometry;
+  }, [bufferData]);
 
-        return (
-          <Line
-            key={path.id}
-            ref={(el) => {
-              lineRefs.current[path.index] = el;
-            }}
-            points={path.points}
-            color={path.color}
-            lineWidth={PLANETS_ORBIT_LINE_WIDTH}
-            transparent
-            opacity={PLANETS_ORBIT_LINE_OPACITY}
-            dashed
-            dashScale={2}
-            dashSize={1}
-          />
-        );
-      })}
-    </group>
+  // dispose previous level geometry to avoid leaking GPU buffers across restarts
+  useEffect(() => {
+    return () => {
+      geometry?.dispose();
+    };
+  }, [geometry]);
+
+  useOrbitLinesEffects({
+    systemData,
+    bufferData,
+    geometry,
+  });
+
+  if (!bufferData || !geometry) {
+    return null;
+  }
+
+  return (
+    <lineSegments
+      name="orbit-lines"
+      position={APP_SUN_POS}
+      geometry={geometry}
+      frustumCulled={false}
+    >
+      <lineDashedMaterial
+        vertexColors
+        transparent
+        opacity={PLANETS_ORBIT_LINE_OPACITY}
+        dashSize={PLANETS_ORBIT_LINE_DASH_SIZE}
+        gapSize={PLANETS_ORBIT_LINE_GAP_SIZE}
+        depthWrite={false}
+      />
+    </lineSegments>
   );
 }

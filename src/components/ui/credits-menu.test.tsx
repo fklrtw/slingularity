@@ -1,6 +1,5 @@
-import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { CreditsMenu } from './credits-menu';
 
 describe('CreditsMenu', () => {
@@ -34,7 +33,7 @@ describe('CreditsMenu', () => {
     render(<CreditsMenu onClose={() => {}} />);
 
     const links = screen.getAllByRole('link');
-    const hrefs = links.map(link => link.getAttribute('href'));
+    const hrefs = links.map((link) => link.getAttribute('href'));
 
     expect(hrefs).toContain('https://react.dev');
     expect(hrefs).toContain('https://threejs.org');

@@ -1,11 +1,22 @@
 import { renderHook } from '@testing-library/react';
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { useHudEffects } from './use-hud-effects';
-import { type GameState, useGameStore } from '../store';
-import { Vector3, Mesh } from 'three';
 import BigNumber from 'bignumber.js';
+import { Mesh, Vector3 } from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  HUD_COCKPIT_PROXIMITY_FADE_DISTANCE_PX,
+  HUD_COCKPIT_PROXIMITY_MIN_OPACITY,
+  HUD_DEBUG_UPDATE_INTERVAL_MS,
+  HUD_VELOCITY_ARC_LENGTH,
+} from '../components/ui/hud.config';
+import { type GameState, useGameStore } from '../store';
+import type { SpaceshipScreenPositionState } from './use-camera-effects';
+import {
+  type CockpitBoundingRect,
+  computeCockpitBarOpacity,
+  useHudEffects,
+} from './use-hud-effects';
 
-// Mock Store
+// mock store
 vi.mock('../store', () => ({
   useGameStore: {
     getState: vi.fn(),
@@ -17,12 +28,12 @@ vi.mock('./use-sun-effects', () => ({
 }));
 
 describe('useHudEffects', () => {
-  let rafCallback: (time: number) => void;
+  let animationFrameCallback: (time: number) => void;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      rafCallback = cb;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      animationFrameCallback = callback;
       return 1;
     });
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
@@ -54,68 +65,85 @@ describe('useHudEffects', () => {
   it('should update HUD elements in the raf loop', () => {
     const domRefs = {
       scoreRef: { current: document.createElement('div') },
-      distRef: { current: document.createElement('div') },
+      distanceRef: { current: document.createElement('div') },
       sunBarRef: { current: document.createElement('div') },
-      shipMarkerRef: { current: document.createElement('div') },
-      velBarRef: { current: document.createElement('div') },
-      velTextRef: { current: document.createElement('div') },
-      fpsRef: { current: document.createElement('div') },
+      spaceshipMarkerRef: { current: document.createElement('div') },
+      velocityArcRef: {
+        current: document.createElementNS('http://www.w3.org/2000/svg', 'path'),
+      },
+      velocityTextRef: { current: document.createElement('div') },
+      framesPerSecondRef: { current: document.createElement('div') },
       debugRef: { current: document.createElement('div') },
     };
 
     const scoreColorScale = vi.fn().mockReturnValue({ hex: () => '#ffffff' });
     const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
 
-    renderHook(() => useHudEffects({
-      scoreColorScale,
-      sunColorScale,
-      domRefs,
-    } as unknown as Parameters<typeof useHudEffects>[0]));
+    renderHook(() =>
+      useHudEffects({
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
 
-    expect(rafCallback).toBeDefined();
-    rafCallback(performance.now());
+    expect(animationFrameCallback).toBeDefined();
+    animationFrameCallback(performance.now());
 
     expect(domRefs.scoreRef.current.textContent).toContain('100');
-    expect(domRefs.distRef.current.textContent).toContain('500');
+    expect(domRefs.distanceRef.current.textContent).toContain('500');
     expect(domRefs.sunBarRef.current.style.width).toBe('10%');
-    expect(domRefs.shipMarkerRef.current.style.left).toBe('50%');
-    expect(domRefs.velBarRef.current.style.width).toBe('0.5%');
-    expect(domRefs.velTextRef.current.textContent).toBe('5');
+    expect(domRefs.spaceshipMarkerRef.current.style.left).toBe('50%');
+    expect(Number(domRefs.velocityArcRef.current.style.strokeDashoffset)).toBeCloseTo(
+      HUD_VELOCITY_ARC_LENGTH * (1 - 0.005),
+      2,
+    );
+    expect(domRefs.velocityArcRef.current.style.filter).toBe(
+      'drop-shadow(rgb(0, 153, 255) 0px 0px 4px)',
+    );
+    expect(domRefs.velocityTextRef.current.textContent).toBe('5');
+    expect(domRefs.velocityTextRef.current.style.color).toBe('rgb(0, 153, 255)');
   });
 
   it('should update FPS counter after 1 second', () => {
     const domRefs = {
       scoreRef: { current: null },
-      distRef: { current: null },
+      distanceRef: { current: null },
       sunBarRef: { current: null },
-      shipMarkerRef: { current: null },
-      velBarRef: { current: null },
-      velTextRef: { current: null },
-      fpsRef: { current: document.createElement('div') },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: document.createElement('div') },
       debugRef: { current: null },
     };
 
     const scoreColorScale = vi.fn();
     const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
 
-    renderHook(() => useHudEffects({
-      scoreColorScale,
-      sunColorScale,
-      domRefs,
-    } as unknown as Parameters<typeof useHudEffects>[0]));
+    renderHook(() =>
+      useHudEffects({
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
 
-    const start = performance.now();
-    rafCallback(start);
-    rafCallback(start + 16);
-    rafCallback(start + 32);
+    const startTime = performance.now();
+    animationFrameCallback(startTime);
+    animationFrameCallback(startTime + 16);
+    animationFrameCallback(startTime + 32);
 
-    expect(domRefs.fpsRef.current.textContent).toBe('');
+    expect(domRefs.framesPerSecondRef.current.textContent).toBe('');
 
-    // Advance time past 1000ms
-    rafCallback(start + 1016);
+    // advance time past 1000ms
+    animationFrameCallback(startTime + 1016);
 
     // 4 frames in ~1016ms -> ~4 fps
-    expect(domRefs.fpsRef.current.textContent).toContain('fps:');
+    expect(domRefs.framesPerSecondRef.current.textContent).toContain('fps:');
   });
 
   it('should populate debug overlay when debug setting is true', async () => {
@@ -139,43 +167,432 @@ describe('useHudEffects', () => {
 
     const domRefs = {
       scoreRef: { current: null },
-      distRef: { current: null },
+      distanceRef: { current: null },
       sunBarRef: { current: null },
-      shipMarkerRef: { current: null },
-      velBarRef: { current: null },
-      velTextRef: { current: null },
-      fpsRef: { current: null },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
       debugRef: { current: document.createElement('div') },
     };
 
     const systemRef = {
       current: {
-        planets: [
-          { position: new Vector3(1, 2, 3) },
-          { position: new Vector3(4, 5, 6) }
-        ]
-      }
+        planets: [{ position: new Vector3(1, 2, 3) }, { position: new Vector3(4, 5, 6) }],
+      },
     };
     const spaceshipRef = { current: new Mesh() };
     spaceshipRef.current.position.set(10, 20, 30);
 
     const scoreColorScale = vi.fn();
     const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
 
-    renderHook(() => useHudEffects({
-      systemRef,
-      spaceshipRef,
-      scoreColorScale,
-      sunColorScale,
-      domRefs,
-    } as unknown as Parameters<typeof useHudEffects>[0]));
+    renderHook(() =>
+      useHudEffects({
+        systemRef,
+        spaceshipRef,
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
 
-    rafCallback(performance.now());
+    animationFrameCallback(performance.now());
 
     const html = domRefs.debugRef.current.innerHTML;
     expect(html).toContain('DEBUG HUD');
     expect(html).toContain('Ship Pos: (10, 20)');
     expect(html).toContain('P0: (1, 2)');
     expect(html).toContain('P1: (4, 5)');
+  });
+
+  it('should scale sun gauge and ship marker against live portalPosition when initialized', () => {
+    vi.mocked(useGameStore.getState).mockReturnValue({
+      score: new BigNumber(100),
+      distanceTraveled: 500,
+      sunRadius: 50,
+      lastPlanetDist: 100,
+      distToSun: 100,
+      velocity: 5,
+      gameStarted: true,
+      levelFinished: false,
+      isDying: false,
+      isFinishing: false,
+      gameOver: false,
+      settingsMenuOpen: false,
+      portalPosition: new Vector3(0, 200, 0),
+      isPortalInitialized: true,
+      isDebug: false,
+      settings: { sfxVolume: 1.0, musicVolume: 1.0 },
+    } as unknown as GameState);
+
+    const domRefs = {
+      scoreRef: { current: null },
+      distanceRef: { current: null },
+      sunBarRef: { current: document.createElement('div') },
+      spaceshipMarkerRef: { current: document.createElement('div') },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: null },
+    };
+
+    const scoreColorScale = vi.fn().mockReturnValue({ hex: () => '#ffffff' });
+    const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+    renderHook(() =>
+      useHudEffects({
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    animationFrameCallback(performance.now());
+
+    // 50 / 200 = 25% and 100 / 200 = 50% (not scaled against lastPlanetDist 100)
+    expect(domRefs.sunBarRef.current.style.width).toBe('25%');
+    expect(domRefs.spaceshipMarkerRef.current.style.left).toBe('50%');
+    expect(domRefs.spaceshipMarkerRef.current.style.display).toBe('block');
+  });
+
+  it('should include render stats when debug is enabled', () => {
+    vi.mocked(useGameStore.getState).mockReturnValue({
+      score: new BigNumber(100),
+      distanceTraveled: 500,
+      sunRadius: 10,
+      lastPlanetDist: 100,
+      distToSun: 50,
+      velocity: 5,
+      gameStarted: true,
+      levelFinished: false,
+      isDying: false,
+      isFinishing: false,
+      gameOver: false,
+      settingsMenuOpen: false,
+      portalPosition: new Vector3(),
+      isDebug: true,
+      settings: { sfxVolume: 1.0, musicVolume: 1.0 },
+    } as unknown as GameState);
+
+    const domRefs = {
+      scoreRef: { current: null },
+      distanceRef: { current: null },
+      sunBarRef: { current: null },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: document.createElement('div') },
+    };
+
+    const renderStatsRef = {
+      current: {
+        calls: 1234,
+        triangles: 56789,
+        geometries: 12,
+        programs: 8,
+      },
+    };
+
+    const scoreColorScale = vi.fn();
+    const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+    renderHook(() =>
+      useHudEffects({
+        renderStatsRef,
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    animationFrameCallback(performance.now());
+
+    const debugHtml = domRefs.debugRef.current.innerHTML;
+    expect(debugHtml).toContain('Calls: 1234');
+    expect(debugHtml).toContain('Triangles: 56789');
+    expect(debugHtml).toContain('Geometries: 12');
+    expect(debugHtml).toContain('Programs: 8');
+  });
+
+  it('should leave debug overlay empty when debug is disabled', () => {
+    const domRefs = {
+      scoreRef: { current: null },
+      distanceRef: { current: null },
+      sunBarRef: { current: null },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: document.createElement('div') },
+    };
+
+    const scoreColorScale = vi.fn();
+    const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+    renderHook(() =>
+      useHudEffects({
+        renderStatsRef: {
+          current: { calls: 99, triangles: 999, geometries: 5, programs: 2 },
+        },
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    animationFrameCallback(performance.now());
+
+    expect(domRefs.debugRef.current.innerHTML).toBe('');
+  });
+
+  it('should throttle debug overlay updates to HUD_DEBUG_UPDATE_INTERVAL_MS', () => {
+    vi.mocked(useGameStore.getState).mockReturnValue({
+      score: new BigNumber(100),
+      distanceTraveled: 500,
+      sunRadius: 10,
+      lastPlanetDist: 100,
+      distToSun: 50,
+      velocity: 5,
+      gameStarted: true,
+      levelFinished: false,
+      isDying: false,
+      isFinishing: false,
+      gameOver: false,
+      settingsMenuOpen: false,
+      portalPosition: new Vector3(),
+      isDebug: true,
+      settings: { sfxVolume: 1.0, musicVolume: 1.0 },
+    } as unknown as GameState);
+
+    const domRefs = {
+      scoreRef: { current: null },
+      distanceRef: { current: null },
+      sunBarRef: { current: null },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: document.createElement('div') },
+    };
+
+    const renderStatsRef = {
+      current: {
+        calls: 100,
+        triangles: 1000,
+        geometries: 10,
+        programs: 5,
+      },
+    };
+
+    const scoreColorScale = vi.fn();
+    const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+    renderHook(() =>
+      useHudEffects({
+        renderStatsRef,
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    // first frame populates the debug overlay immediately
+    animationFrameCallback(1000);
+    expect(domRefs.debugRef.current.innerHTML).toContain('Calls: 100');
+
+    // updates within the throttle window are skipped
+    renderStatsRef.current.calls = 200;
+    animationFrameCallback(1000 + HUD_DEBUG_UPDATE_INTERVAL_MS - 1);
+    expect(domRefs.debugRef.current.innerHTML).toContain('Calls: 100');
+    expect(domRefs.debugRef.current.innerHTML).not.toContain('Calls: 200');
+
+    // once the interval has elapsed the debug overlay updates again
+    animationFrameCallback(1000 + HUD_DEBUG_UPDATE_INTERVAL_MS);
+    expect(domRefs.debugRef.current.innerHTML).toContain('Calls: 200');
+  });
+
+  describe('computeCockpitBarOpacity', () => {
+    const viewportWidth = 1000;
+    const viewportHeight = 800;
+    const cockpitRect: CockpitBoundingRect = {
+      left: 20,
+      right: 980,
+      top: 20,
+      bottom: 100,
+      width: 960,
+      height: 80,
+    };
+
+    it('should return full opacity when input is hidden or invalid', () => {
+      expect(
+        computeCockpitBarOpacity(
+          { visible: false, normalizedDeviceX: 0, normalizedDeviceY: 0.9 },
+          cockpitRect,
+          viewportWidth,
+          viewportHeight,
+        ),
+      ).toBe(1);
+      expect(computeCockpitBarOpacity(null, cockpitRect, viewportWidth, viewportHeight)).toBe(1);
+      expect(
+        computeCockpitBarOpacity(
+          { visible: true, normalizedDeviceX: 0, normalizedDeviceY: 0.9 },
+          null,
+          viewportWidth,
+          viewportHeight,
+        ),
+      ).toBe(1);
+      expect(
+        computeCockpitBarOpacity(
+          { visible: true, normalizedDeviceX: 0, normalizedDeviceY: 0.9 },
+          { ...cockpitRect, height: 0 },
+          viewportWidth,
+          viewportHeight,
+        ),
+      ).toBe(1);
+      expect(
+        computeCockpitBarOpacity(
+          { visible: true, normalizedDeviceX: Number.NaN, normalizedDeviceY: 0.9 },
+          cockpitRect,
+          viewportWidth,
+          viewportHeight,
+        ),
+      ).toBe(1);
+      expect(
+        computeCockpitBarOpacity(
+          { visible: true, normalizedDeviceX: 0, normalizedDeviceY: 0.9 },
+          cockpitRect,
+          0,
+          viewportHeight,
+        ),
+      ).toBe(1);
+    });
+
+    it('should return minimum opacity when overlapping the cockpit bar', () => {
+      // viewport y = 60px is inside [20, 100]
+      const normalizedDeviceY = 1 - (60 / viewportHeight) * 2;
+      expect(
+        computeCockpitBarOpacity(
+          { visible: true, normalizedDeviceX: 0, normalizedDeviceY },
+          cockpitRect,
+          viewportWidth,
+          viewportHeight,
+        ),
+      ).toBe(HUD_COCKPIT_PROXIMITY_MIN_OPACITY);
+    });
+
+    it('should return midpoint opacity halfway into the fade zone', () => {
+      // viewport y = bottom + half fade distance
+      const halfwayY = cockpitRect.bottom + HUD_COCKPIT_PROXIMITY_FADE_DISTANCE_PX * 0.5;
+      const normalizedDeviceY = 1 - (halfwayY / viewportHeight) * 2;
+      const expectedMidpointOpacity =
+        HUD_COCKPIT_PROXIMITY_MIN_OPACITY + (1 - HUD_COCKPIT_PROXIMITY_MIN_OPACITY) * 0.5;
+      expect(
+        computeCockpitBarOpacity(
+          { visible: true, normalizedDeviceX: 0, normalizedDeviceY },
+          cockpitRect,
+          viewportWidth,
+          viewportHeight,
+        ),
+      ).toBeCloseTo(expectedMidpointOpacity, 4);
+    });
+
+    it('should return full opacity outside the fade zone', () => {
+      const outsideY = cockpitRect.bottom + HUD_COCKPIT_PROXIMITY_FADE_DISTANCE_PX + 10;
+      const normalizedDeviceY = 1 - (outsideY / viewportHeight) * 2;
+      expect(
+        computeCockpitBarOpacity(
+          { visible: true, normalizedDeviceX: 0, normalizedDeviceY },
+          cockpitRect,
+          viewportWidth,
+          viewportHeight,
+        ),
+      ).toBe(1);
+    });
+  });
+
+  it('should update cockpit bar opacity in the raf loop as the Spaceship approaches and leaves', () => {
+    const cockpitBarElement = document.createElement('section');
+    vi.spyOn(cockpitBarElement, 'getBoundingClientRect').mockReturnValue({
+      left: 16,
+      right: window.innerWidth - 16,
+      top: 16,
+      bottom: 96,
+      width: window.innerWidth - 32,
+      height: 80,
+      x: 16,
+      y: 16,
+      toJSON: () => ({}),
+    });
+
+    const spaceshipScreenPositionRef: { current: SpaceshipScreenPositionState } = {
+      current: {
+        visible: true,
+        normalizedDeviceX: 0,
+        // overlapping the cockpit bar (y = 56px)
+        normalizedDeviceY: 1 - (56 / window.innerHeight) * 2,
+      },
+    };
+
+    const domRefs = {
+      scoreRef: { current: null },
+      distanceRef: { current: null },
+      sunBarRef: { current: null },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: null },
+      cockpitBarRef: { current: cockpitBarElement },
+    };
+
+    const scoreColorScale = vi.fn();
+    const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+    renderHook(() =>
+      useHudEffects({
+        spaceshipScreenPositionRef,
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    // overlapping fades to minimum opacity
+    animationFrameCallback(performance.now());
+    expect(Number(cockpitBarElement.style.opacity)).toBeCloseTo(
+      HUD_COCKPIT_PROXIMITY_MIN_OPACITY,
+      3,
+    );
+
+    // moving far away restores full opacity
+    spaceshipScreenPositionRef.current.normalizedDeviceY = -0.5;
+    animationFrameCallback(performance.now() + 16);
+    expect(cockpitBarElement.style.opacity).toBe('1');
+
+    // entering the bar again and then hiding restores full opacity
+    spaceshipScreenPositionRef.current.normalizedDeviceY = 1 - (56 / window.innerHeight) * 2;
+    animationFrameCallback(performance.now() + 32);
+    expect(Number(cockpitBarElement.style.opacity)).toBeCloseTo(
+      HUD_COCKPIT_PROXIMITY_MIN_OPACITY,
+      3,
+    );
+
+    spaceshipScreenPositionRef.current.visible = false;
+    animationFrameCallback(performance.now() + 48);
+    expect(cockpitBarElement.style.opacity).toBe('1');
   });
 });

@@ -1,8 +1,7 @@
-import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { FinishScreen } from './finish-screen';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from '../../store';
+import { FinishScreen } from './finish-screen';
 import '@testing-library/jest-dom/vitest';
 
 describe('FinishScreen component', () => {

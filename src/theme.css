@@ -1,11 +1,17 @@
 :root {
   /* --- Typography --- */
-  --font-main: "Tiny5";
+  --font-main: 'Tiny5';
+  --font-mono: monospace;
+  --spacing-ls-tight: 1px;
+  --spacing-ls: 2px;
+  --spacing-ls-wide: 4px;
 
   /* --- Foundation Colors (RGBA) --- */
   --foundation-black: rgba(0, 0, 0, 1);
   --foundation-white: rgba(255, 255, 255, 1);
   --foundation-cyan: rgba(0, 255, 255, 1);
+  --foundation-blue: rgba(0, 153, 255, 1);
+  --foundation-green: rgba(51, 221, 102, 1);
   --foundation-red: rgba(255, 51, 51, 1);
   --foundation-orange: rgba(255, 170, 0, 1);
   --foundation-yellow: rgba(255, 255, 0, 1);
@@ -25,15 +31,18 @@
   --theme-primary-soft: rgba(0, 255, 255, 0.05);
   --theme-primary-bright-glow: rgba(0, 255, 255, 0.6);
 
-  /* Danger / Death / High Energy */
+  /* Danger / Annihilation / Critical Energy */
   --theme-danger: var(--foundation-red);
   --theme-danger-dim: rgba(255, 0, 0, 0.3);
   --theme-danger-soft: rgba(255, 170, 170, 1);
-  --theme-danger-bg: rgba(30, 0, 0, 0.95);
+  --theme-danger-bg: rgba(24, 6, 10, 0.92);
 
   /* Warning / Heat / Growth */
   --theme-warning: var(--foundation-orange);
   --theme-warning-dim: rgba(255, 170, 0, 0.2);
+
+  /* Success / Optimal Release Timing */
+  --theme-success: var(--foundation-green);
 
   /* Highlights / Achievement */
   --theme-highlight: var(--foundation-yellow);
@@ -42,28 +51,113 @@
   --theme-portal: var(--foundation-pink);
   --theme-portal-glow: rgba(255, 0, 255, 0.6);
 
-  /* --- UI / Layout --- */
-  --bg-app: var(--foundation-black);
-  --bg-overlay: rgba(0, 0, 0, 0.85);
-  --bg-panel-dark: rgba(0, 0, 0, 0.5);
+  /* Interstellar Comets */
+  --theme-interstellar-comet: rgba(102, 245, 255, 1);
 
+  /* --- UI Surfaces & Legacy Aliases (direct RGBA for Three.js color parsing) --- */
+  --bg-app: var(--foundation-black);
+  --bg-overlay: rgba(2, 8, 14, 0.84);
+  --bg-panel-dark: rgba(4, 14, 22, 0.78);
+  --hud-panel-bg: rgba(4, 14, 22, 0.9);
+
+  /* --- Delicate Cockpit UI Surfaces --- */
+  --ui-overlay-bg: rgba(2, 8, 14, 0.84);
+  --ui-panel-bg: rgba(4, 14, 22, 0.9);
+  --ui-panel-danger-bg: rgba(24, 6, 10, 0.92);
+  --ui-bay-bg: rgba(0, 20, 32, 0.58);
+  --ui-bay-hover-bg: rgba(0, 34, 52, 0.72);
+  --ui-bay-danger-bg: rgba(42, 8, 12, 0.55);
+  --ui-control-bg: rgba(4, 14, 22, 0.78);
+  --ui-control-hover-bg: rgba(0, 255, 255, 0.14);
+  --ui-control-active-bg: rgba(0, 255, 255, 0.22);
+  --ui-control-danger-hover-bg: rgba(255, 51, 51, 0.18);
+
+  /* --- Delicate Cockpit Borders & Dividers --- */
+  --ui-border-width: 1px;
+  --ui-corner-size: 18px;
+  --ui-corner-width: 2px;
+  --ui-border: rgba(0, 255, 255, 0.55);
+  --ui-border-strong: var(--theme-primary);
+  --ui-divider: rgba(0, 255, 255, 0.25);
+  --ui-divider-subtle: rgba(0, 255, 255, 0.14);
+  --ui-border-muted: rgba(255, 255, 255, 0.25);
+  --ui-border-danger: rgba(255, 51, 51, 0.65);
+  --ui-divider-danger: rgba(255, 51, 51, 0.28);
+
+  /* --- Text Hierarchy --- */
   --text-main: var(--foundation-white);
+  --text-secondary: rgba(255, 255, 255, 0.78);
+  --text-muted: rgba(255, 255, 255, 0.55);
+  --text-subtle: rgba(255, 255, 255, 0.38);
   --text-inverse: var(--foundation-black);
 
-  /* --- Effects --- */
-  --shadow-primary: 0 0 10px var(--theme-primary);
-  --shadow-primary-large: 0 0 15px var(--theme-primary-glow);
-  --shadow-button: 0 0 20px var(--theme-primary-bright-glow);
-  --shadow-warning: 0 0 10px var(--theme-warning);
+  /* --- Cockpit HUD Tokens --- */
+  --hud-panel-section-bg: rgba(0, 20, 32, 0.58);
+  --hud-panel-border: rgba(0, 255, 255, 0.55);
+  --hud-panel-divider: rgba(0, 255, 255, 0.25);
+  --hud-tick-color: rgba(0, 255, 255, 0.45);
+  --hud-sun-tick-color: rgba(255, 170, 0, 0.5);
+  --hud-difficulty-easy: rgba(51, 221, 102, 1);
+  --hud-difficulty-easy-bg: rgba(51, 221, 102, 0.16);
+  --hud-difficulty-normal: rgba(0, 255, 255, 1);
+  --hud-difficulty-normal-bg: rgba(0, 255, 255, 0.14);
+  --hud-difficulty-hard: rgba(255, 51, 51, 1);
+  --hud-difficulty-hard-bg: rgba(255, 51, 51, 0.18);
+  --hud-difficulty-custom: rgba(255, 170, 0, 1);
+  --hud-difficulty-custom-bg: rgba(255, 170, 0, 0.16);
+  --hud-demo-badge: rgba(0, 255, 180, 1);
+  --hud-demo-badge-bg: rgba(0, 255, 180, 0.14);
+  --demo-trajectory-line: rgba(0, 255, 180, 0.85);
+  --demo-release-marker: rgba(255, 220, 80, 1);
+  --hud-velocity-0: rgba(0, 153, 255, 1);
+  --hud-velocity-33: rgba(51, 221, 102, 1);
+  --hud-velocity-66: rgba(255, 255, 0, 1);
+  --hud-velocity-100: rgba(255, 51, 51, 1);
 
-  /* --- Layout --- */
-  --border-radius-sm: 5px;
-  --border-radius-md: 8px;
-  --spacing-ls: 2px;
+  /* --- Soundboard Semantic Accents (RGBA) --- */
+  --soundboard-visualizer-bg: rgba(2, 10, 18, 0.92);
+  --soundboard-orbit-bg: rgba(255, 204, 0, 0.14);
+  --soundboard-orbit-hover-bg: rgba(255, 204, 0, 0.28);
+  --soundboard-orbit-glow: rgba(255, 204, 0, 0.35);
+  --soundboard-skip-bg: rgba(255, 120, 0, 0.24);
+  --soundboard-skip-glow: rgba(255, 120, 0, 0.35);
+  --soundboard-victory-bg: rgba(0, 255, 150, 0.14);
+  --soundboard-victory-hover-bg: rgba(0, 255, 150, 0.28);
+  --soundboard-victory-glow: rgba(0, 255, 150, 0.35);
+  --soundboard-continuous-bg: rgba(255, 204, 0, 0.22);
+  --soundboard-continuous-border: rgba(255, 204, 0, 0.65);
+
+  /* --- Effects / Glows --- */
+  --shadow-primary: 0 0 8px var(--theme-primary-glow);
+  --shadow-primary-large: 0 0 15px var(--theme-primary-glow);
+  --shadow-panel: 0 0 18px rgba(0, 255, 255, 0.22);
+  --shadow-panel-danger: 0 0 18px rgba(255, 51, 51, 0.26);
+  --shadow-button: 0 0 12px rgba(0, 255, 255, 0.32);
+  --shadow-warning: 0 0 8px rgba(255, 170, 0, 0.55);
+  --shadow-danger: 0 0 8px rgba(255, 51, 51, 0.55);
+
+  /* --- Radii, Spacing & Motion --- */
+  --border-radius-panel: 0px;
+  --border-radius-sm: 4px;
+  --border-radius-md: 6px;
   --spacing-inset: 20px;
+  --spacing-panel-padding: 20px;
+  --spacing-bay-padding: 8px;
+  --spacing-gap-sm: 6px;
+  --spacing-gap-md: 12px;
+  --spacing-gap-lg: 20px;
+  --transition-fast: 0.15s ease;
+  --transition-normal: 0.2s ease;
+
+  /* --- Scrollbars --- */
+  --scrollbar-width: 4px;
+  --scrollbar-track: rgba(0, 255, 255, 0.08);
 
   /* --- Environment / Background --- */
   --env-milky-way: rgba(224, 240, 255, 1);
+  --env-milky-way-core: rgba(255, 224, 178, 1);
+  --env-milky-way-halo: rgba(74, 92, 168, 1);
+  --env-milky-way-dust: rgba(168, 92, 74, 1);
 
   /* Nebula Palette */
   --env-nebula-1: rgba(102, 51, 221, 1);

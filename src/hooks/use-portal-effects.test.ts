@@ -1,18 +1,26 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { renderHook } from '@testing-library/react';
+/* biome-ignore-all lint/suspicious/noExplicitAny: test mocks for Three.js and Zustand store */
+
 import type * as FiberType from '@react-three/fiber';
-import { useFrame, type RenderCallback } from '@react-three/fiber';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { type RefObject } from 'react';
-import { type Group, type Mesh, type MeshBasicMaterial, Vector3, Quaternion, Object3D } from 'three';
-import { usePortalEffects } from './use-portal-effects';
-import { type GameState, useGameStore } from '../store';
+import { type RenderCallback, useFrame } from '@react-three/fiber';
+import { renderHook } from '@testing-library/react';
+import type { RefObject } from 'react';
 import {
-  PORTALS_PORTAL_SWELL_DURATION,
+  type Group,
+  type Mesh,
+  type MeshBasicMaterial,
+  Object3D,
+  Quaternion,
+  Vector3,
+} from 'three';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
   PORTALS_PORTAL_COLLAPSE_DURATION,
   PORTALS_PORTAL_DIST_OFFSET,
+  PORTALS_PORTAL_SWELL_DURATION,
 } from '../entities/portal.config';
 import type { SystemRefData } from '../entities/solar-system';
+import { type GameState, useGameStore } from '../store';
+import { usePortalEffects } from './use-portal-effects';
 
 // Mock @react-three/fiber
 vi.mock('@react-three/fiber', () => ({
@@ -49,33 +57,37 @@ describe('usePortalEffects', () => {
       finishStarting: vi.fn(),
       portalPosition: new Vector3(200, 0, 0),
     } as unknown as GameState;
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) => selector(__stateDef));
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(__stateDef),
+    );
 
     (useGameStore as any).__mockState = __stateDef;
   });
 
-  const createMockGroup = () => ({
-    position: new Vector3(),
-    scale: new Vector3(1, 1, 1),
-    rotation: { z: 0, x: 0, y: 0 },
-    quaternion: new Quaternion(),
-    lookAt: vi.fn(),
-    visible: true,
-  }) as unknown as Group;
+  const createMockGroup = () =>
+    ({
+      position: new Vector3(),
+      scale: new Vector3(1, 1, 1),
+      rotation: { z: 0, x: 0, y: 0 },
+      quaternion: new Quaternion(),
+      lookAt: vi.fn(),
+      visible: true,
+    }) as unknown as Group;
 
-  const createMockMesh = () => ({
-    scale: new Vector3(1, 1, 1),
-    material: { opacity: 1 } as unknown as MeshBasicMaterial,
-  }) as unknown as Mesh;
+  const createMockMesh = () =>
+    ({
+      scale: new Vector3(1, 1, 1),
+      material: { opacity: 1 } as unknown as MeshBasicMaterial,
+    }) as unknown as Mesh;
 
   const systemRef = {
     current: {
       planets: [
         { isSun: true, position: new Vector3() },
-        { id: 'p1', position: new Vector3(100, 0, 0) }
+        { id: 'p1', position: new Vector3(100, 0, 0) },
       ],
       counter: 0,
-    }
+    },
   } as unknown as RefObject<SystemRefData>;
 
   const mockDefaultState = {
@@ -93,14 +105,16 @@ describe('usePortalEffects', () => {
     const portalPosition = new Vector3(200, 0, 0);
     (useGameStore as any).__mockState.portalPosition = portalPosition;
 
-    renderHook(() => usePortalEffects({
-      type: 'end',
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'end',
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     frameCallback(mockDefaultState as unknown as FiberType.RootState, 0.016);
 
@@ -114,14 +128,16 @@ describe('usePortalEffects', () => {
     const portalPosition = new Vector3(200, 0, 0);
     (useGameStore as any).__mockState.portalPosition = portalPosition;
 
-    renderHook(() => usePortalEffects({
-      type: 'end',
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'end',
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     // Initial rotation
     visualsRef.current.rotation.z = 0;
@@ -153,14 +169,16 @@ describe('usePortalEffects', () => {
     };
     vi.spyOn(performance, 'now').mockReturnValue(0);
 
-    renderHook(() => usePortalEffects({
-      type: 'end',
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'end',
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     frameCallback(mockState as unknown as FiberType.RootState, 0.016);
 
@@ -176,7 +194,7 @@ describe('usePortalEffects', () => {
 
     const mockSpaceship = new Object3D();
     mockSpaceship.name = 'spaceship-mesh';
-    mockSpaceship.position.set(200 - (PORTALS_PORTAL_DIST_OFFSET / 4), 0, 0); // close to 200
+    mockSpaceship.position.set(200 - PORTALS_PORTAL_DIST_OFFSET / 4, 0, 0); // close to 200
     mockSpaceship.updateMatrixWorld();
 
     const mockState = {
@@ -187,14 +205,16 @@ describe('usePortalEffects', () => {
     };
     vi.spyOn(performance, 'now').mockReturnValue(0);
 
-    renderHook(() => usePortalEffects({
-      type: 'end',
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'end',
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     frameCallback(mockState as unknown as FiberType.RootState, 0.016);
 
@@ -213,19 +233,23 @@ describe('usePortalEffects', () => {
       gameStarted: true,
       finishStarting: vi.fn(),
     } as unknown as GameState;
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) => selector(__state1));
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(__state1),
+    );
 
     (useGameStore as any).__mockState = __state1;
 
-    renderHook(() => usePortalEffects({
-      type: 'start',
-      initialPosition,
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'start',
+        initialPosition,
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     // Simulate start of un-collapse
     frameCallback(mockDefaultState as unknown as FiberType.RootState, 0.016);
@@ -248,25 +272,35 @@ describe('usePortalEffects', () => {
       setPortalPosition: vi.fn(),
       portalPosition,
     } as unknown as GameState;
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) => selector(__state2));
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(__state2),
+    );
 
     (useGameStore as any).__mockState = __state2;
 
-    renderHook(() => usePortalEffects({
-      type: 'end',
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'end',
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     // Phase 1: Swell
-    frameCallback(mockDefaultState as unknown as FiberType.RootState, PORTALS_PORTAL_SWELL_DURATION * 0.5);
+    frameCallback(
+      mockDefaultState as unknown as FiberType.RootState,
+      PORTALS_PORTAL_SWELL_DURATION * 0.5,
+    );
     expect(meshRef.current?.scale.x).toBeGreaterThan(1.0);
 
     // Phase 2: Collapse
-    frameCallback(mockDefaultState as unknown as FiberType.RootState, PORTALS_PORTAL_SWELL_DURATION + PORTALS_PORTAL_COLLAPSE_DURATION * 0.5);
+    frameCallback(
+      mockDefaultState as unknown as FiberType.RootState,
+      PORTALS_PORTAL_SWELL_DURATION + PORTALS_PORTAL_COLLAPSE_DURATION * 0.5,
+    );
     expect(meshRef.current?.scale.z).toBe(0.001); // Collapsed to 2D-like scale in Z
   });
 
@@ -285,22 +319,29 @@ describe('usePortalEffects', () => {
       finishStarting: mockFinishStarting,
     } as unknown as GameState;
 
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) => selector(state));
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(state),
+    );
 
     (useGameStore as any).__mockState = state;
 
-    renderHook(() => usePortalEffects({
-      type: 'start',
-      initialPosition,
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'start',
+        initialPosition,
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     // Pass total duration
-    frameCallback(mockDefaultState as unknown as FiberType.RootState, PORTALS_PORTAL_SWELL_DURATION + PORTALS_PORTAL_COLLAPSE_DURATION + 0.1);
+    frameCallback(
+      mockDefaultState as unknown as FiberType.RootState,
+      PORTALS_PORTAL_SWELL_DURATION + PORTALS_PORTAL_COLLAPSE_DURATION + 0.1,
+    );
 
     expect(mockFinishStarting).toHaveBeenCalled();
     expect(meshRef.current?.visible).toBe(false);
@@ -316,21 +357,74 @@ describe('usePortalEffects', () => {
       resetCounter: 0,
       isStarting: false,
     } as unknown as GameState;
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) => selector(__state3));
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(__state3),
+    );
 
     (useGameStore as any).__mockState = __state3;
 
-    renderHook(() => usePortalEffects({
-      type: 'start',
-      initialPosition,
-      systemRef,
-      meshRef,
-      visualsRef,
-      coreRef,
-      resetCounter: 0,
-    }));
+    renderHook(() =>
+      usePortalEffects({
+        type: 'start',
+        initialPosition,
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
 
     frameCallback(mockDefaultState as unknown as FiberType.RootState, 0.016);
+    expect(meshRef.current?.visible).toBe(false);
+  });
+
+  it('should smoothly collapse end portal when isPortalAnnihilated becomes true before hiding', () => {
+    const meshRef = { current: createMockGroup() } as RefObject<Group>;
+    const visualsRef = { current: createMockGroup() } as RefObject<Group>;
+    const coreRef = { current: createMockMesh() } as RefObject<Mesh>;
+    const portalPosition = new Vector3(200, 0, 0);
+
+    const swallowedState = {
+      resetCounter: 0,
+      isFinishing: false,
+      isStarting: false,
+      levelFinished: false,
+      isPortalAnnihilated: true,
+      gameStarted: true,
+      settingsMenuOpen: false,
+      portalPosition,
+    } as unknown as GameState;
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(swallowedState),
+    );
+    (useGameStore as any).__mockState = swallowedState;
+
+    renderHook(() =>
+      usePortalEffects({
+        type: 'end',
+        systemRef,
+        meshRef,
+        visualsRef,
+        coreRef,
+        resetCounter: 0,
+      }),
+    );
+
+    // midway through collapse the portal stays visible and scales down
+    frameCallback(
+      mockDefaultState as unknown as FiberType.RootState,
+      PORTALS_PORTAL_COLLAPSE_DURATION * 0.5,
+    );
+    expect(meshRef.current?.visible).toBe(true);
+    expect(meshRef.current?.scale.z).toBeCloseTo(0.5, 4);
+    expect(meshRef.current?.scale.x).toBeLessThan(1.0);
+
+    // after collapse duration the portal hides
+    frameCallback(
+      mockDefaultState as unknown as FiberType.RootState,
+      PORTALS_PORTAL_COLLAPSE_DURATION * 0.6,
+    );
     expect(meshRef.current?.visible).toBe(false);
   });
 });

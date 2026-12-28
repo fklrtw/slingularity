@@ -1,21 +1,18 @@
 import { useGLTF, useTexture } from '@react-three/drei';
 import { render } from '@testing-library/react';
-import React from 'react';
+import type React from 'react';
 import type { Mesh } from 'three';
 import { Vector3 } from 'three';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { Spaceship } from './spaceship';
-import { useGameStore, type GameState } from '../store';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { type GameState, useGameStore } from '../store';
 import type { SystemRefData } from './solar-system';
+import { Spaceship } from './spaceship';
 
 // Mock the store
 vi.mock('../store', () => ({
-  useGameStore: Object.assign(
-    vi.fn(),
-    {
-      getState: vi.fn(),
-    }
-  ),
+  useGameStore: Object.assign(vi.fn(), {
+    getState: vi.fn(),
+  }),
 }));
 
 // Mock simulation hooks
@@ -46,7 +43,9 @@ vi.mock('@react-three/drei', async () => {
 describe('Spaceship component', () => {
   const initialPosition = new Vector3(100, 0, 0);
   const initialVelocity = new Vector3(0, 10, 0);
-  const systemRef = { current: { planets: [], counter: 0 } } as unknown as React.RefObject<SystemRefData>;
+  const systemRef = {
+    current: { planets: [], counter: 0 },
+  } as unknown as React.RefObject<SystemRefData>;
   const spaceshipRef = { current: null } as React.RefObject<Mesh | null>;
 
   const defaultState = {
@@ -56,7 +55,9 @@ describe('Spaceship component', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) => selector(defaultState));
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(defaultState),
+    );
     vi.mocked(useGameStore.getState).mockReturnValue(defaultState);
   });
 
@@ -69,7 +70,7 @@ describe('Spaceship component', () => {
         systemRef={systemRef}
         spaceshipRef={spaceshipRef}
         resetCounter={0}
-      />
+      />,
     );
 
     const group = container.querySelector('group');
@@ -85,10 +86,14 @@ describe('Spaceship component', () => {
         systemRef={systemRef}
         spaceshipRef={spaceshipRef}
         resetCounter={0}
-      />
+      />,
     );
 
-    expect(useGLTF).toHaveBeenCalledWith(`${import.meta.env.BASE_URL}models/low_poly_space_ship.glb`);
-    expect(useTexture).toHaveBeenCalledWith(`${import.meta.env.BASE_URL}models/textures/Material_baseColor.png`);
+    expect(useGLTF).toHaveBeenCalledWith(
+      `${import.meta.env.BASE_URL}models/low_poly_space_ship.glb`,
+    );
+    expect(useTexture).toHaveBeenCalledWith(
+      `${import.meta.env.BASE_URL}models/textures/Material_baseColor.png`,
+    );
   });
 });

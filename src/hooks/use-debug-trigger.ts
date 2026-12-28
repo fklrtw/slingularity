@@ -6,7 +6,7 @@ import { useGameStore } from '../store';
  * Enables debug mode when the URL ends with '#debug'.
  */
 export function useDebugTrigger() {
-  const setIsDebug = useGameStore(s => s.setIsDebug);
+  const setIsDebug = useGameStore((s) => s.setIsDebug);
 
   useEffect(() => {
     const handleHashChange = () => {

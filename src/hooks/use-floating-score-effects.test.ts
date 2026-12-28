@@ -1,10 +1,10 @@
-import { renderHook } from '@testing-library/react';
 import type * as FiberType from '@react-three/fiber';
 import { useFrame } from '@react-three/fiber';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { type RefObject } from 'react';
+import { renderHook } from '@testing-library/react';
+import type { RefObject } from 'react';
 import { type Group, Vector3 } from 'three';
-import { useFloatingScoreEffects, type TextRef } from './use-floating-score-effects';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { type TextRef, useFloatingScoreEffects } from './use-floating-score-effects';
 
 // Mock @react-three/fiber
 vi.mock('@react-three/fiber', () => ({
@@ -32,13 +32,15 @@ describe('useFloatingScoreEffects', () => {
     const startTime = 1000;
     const score = { id: 1, value: 100, position: new Vector3(10, 20, 0), startTime, multiplier: 2 };
 
-    renderHook(() => useFloatingScoreEffects({
-      score,
-      onComplete,
-      groupRef,
-      mainTextRef,
-      multTextRef,
-    }));
+    renderHook(() =>
+      useFloatingScoreEffects({
+        score,
+        onComplete,
+        groupRef,
+        mainTextRef,
+        multTextRef,
+      }),
+    );
 
     // Simulate half a second (500ms) after startTime
     vi.spyOn(performance, 'now').mockReturnValue(startTime + 500);
@@ -59,13 +61,15 @@ describe('useFloatingScoreEffects', () => {
     const startTime = 1000;
     const score = { id: 1, value: 100, position: new Vector3(10, 20, 0), startTime, multiplier: 2 };
 
-    renderHook(() => useFloatingScoreEffects({
-      score,
-      onComplete,
-      groupRef,
-      mainTextRef,
-      multTextRef,
-    }));
+    renderHook(() =>
+      useFloatingScoreEffects({
+        score,
+        onComplete,
+        groupRef,
+        mainTextRef,
+        multTextRef,
+      }),
+    );
 
     // Simulate 2.1 seconds after startTime
     vi.spyOn(performance, 'now').mockReturnValue(startTime + 2100);

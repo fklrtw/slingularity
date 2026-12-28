@@ -1,25 +1,28 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { sfx } from '../../audio/sfx-proxy';
+import { useEffect, useRef, useState } from 'react';
+import { DIFFICULTY_PRESET_LABELS, type DifficultyPreset } from '../../difficulty.config';
+import { sfx } from '../../hooks/use-audio-effects';
 import { music } from '../../hooks/use-procedural-music';
 import './soundboard.css';
 
+const SOUND_BOARD_DIFFICULTY_PRESETS: DifficultyPreset[] = ['easy', 'normal', 'hard', 'custom'];
+
 interface SoundEntry {
-  name: string
-  description: string
-  play: () => void
-  isContinuous?: boolean
-  update?: (active: boolean, value: number) => void
+  name: string;
+  description: string;
+  play: () => void;
+  isContinuous?: boolean;
+  update?: (active: boolean, value: number) => void;
 }
 
 interface NoteParticle {
-  id: number
-  x: number
-  y: number
-  size: number
-  color: string
-  note: string
-  life: number
-  velocity: { x: number, y: number }
+  id: number;
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  note: string;
+  life: number;
+  velocity: { x: number; y: number };
 }
 
 function WaveformVisualizer() {
@@ -141,7 +144,7 @@ function SpectrogramVisualizer() {
       for (let i = 0; i < displayBins; i++) {
         const minFreq = 20;
         const maxFreq = nyquist;
-        const freq = minFreq * Math.pow(maxFreq / minFreq, i / displayBins);
+        const freq = minFreq * (maxFreq / minFreq) ** (i / displayBins);
 
         const dataIndex = Math.floor((freq / nyquist) * bufferLength);
         const val = dataArray[dataIndex] || 0;
@@ -238,7 +241,7 @@ function EnergyHistoryVisualizer() {
 
       historyRef.current.forEach((val, i) => {
         const x = i * step;
-        const y = canvas.height - (val * canvas.height * 2.5); // Scaled for visibility
+        const y = canvas.height - val * canvas.height * 2.5; // Scaled for visibility
         if (i === 0) {
           ctx.moveTo(x, y);
         } else {
@@ -286,10 +289,10 @@ function ParticleVisualizer() {
       }
 
       const pitchMatch = noteValue.match(/(-?\d+)/);
-      const octave = pitchMatch ? parseInt(pitchMatch[1]) : 4;
+      const octave = pitchMatch ? parseInt(pitchMatch[1], 10) : 4;
       const baseNote = noteValue.charAt(0).toLowerCase();
       const noteOrder = 'cdefgab'.indexOf(baseNote);
-      const pitchValue = (octave * 7) + (noteOrder !== -1 ? noteOrder : 0);
+      const pitchValue = octave * 7 + (noteOrder !== -1 ? noteOrder : 0);
 
       const canvas = canvasRef.current;
       if (!canvas) {
@@ -312,14 +315,14 @@ function ParticleVisualizer() {
           life: 1.0,
           velocity: {
             x: (Math.random() - 0.5) * 6,
-            y: (Math.random() - 0.5) * 6
-          }
+            y: (Math.random() - 0.5) * 6,
+          },
         });
       }
     });
 
     // 2. Listen for SFX events from the audio effects engine
-    const removeSfxListener = sfx.addSfxListener((event: { type: string, label: string }) => {
+    const removeSfxListener = sfx.addSfxListener((event: { type: string; label: string }) => {
       const canvas = canvasRef.current;
       if (!canvas) {
         return;
@@ -332,6 +335,12 @@ function ParticleVisualizer() {
       if (event.type === 'laser') {
         color = 'rgba(255, 255, 0, 0.7)'; // Yellow
         x = canvas.width * 0.3;
+      } else if (event.type === 'drag') {
+        color = 'rgba(120, 200, 255, 0.75)'; // Light Blue
+        x = canvas.width * 0.2;
+      } else if (event.type === 'comet') {
+        color = 'rgba(0, 255, 220, 0.8)'; // Teal
+        x = canvas.width * 0.8;
       } else if (event.type === 'explosion' || event.type === 'sun') {
         color = 'rgba(255, 120, 0, 0.8)'; // Orange
         x = canvas.width * 0.7;
@@ -358,8 +367,8 @@ function ParticleVisualizer() {
           life: 1.2,
           velocity: {
             x: (Math.random() - 0.5) * 12,
-            y: (Math.random() - 0.5) * 12
-          }
+            y: (Math.random() - 0.5) * 12,
+          },
         });
       }
     });
@@ -422,7 +431,7 @@ function ParticleVisualizer() {
       ctx.fillText('ACTIVITY', 0, 0);
       ctx.restore();
 
-      particlesRef.current = particlesRef.current.filter(p => p.life > 0);
+      particlesRef.current = particlesRef.current.filter((p) => p.life > 0);
       particlesRef.current.forEach((p) => {
         p.life -= dt * 0.6;
         p.x += p.velocity.x * dt * 50;
@@ -456,12 +465,7 @@ function ParticleVisualizer() {
 
   return (
     <div className="visualizer-variant particles">
-      <canvas
-        ref={canvasRef}
-        width={800}
-        height={100}
-        className="visualizer-canvas"
-      />
+      <canvas ref={canvasRef} width={800} height={100} className="visualizer-canvas" />
       <div className="visualizer-label">Event Particles (Unified)</div>
     </div>
   );
@@ -539,19 +543,23 @@ const SOUNDS: SoundEntry[] = [
     description: 'When flying close to the sun surface (scales with distance)',
     isContinuous: true,
     play: () => {},
-    update: (active, val) => sfx.updateSunProximity(active, 1000 / (val + 0.1)),
+    update: (active, val) => sfx.updateSunProximity(active, 250 * (1 - val) + 40),
   },
   {
     name: 'Comet Proximity',
     description: 'When flying close to a comet (scales with distance)',
     isContinuous: true,
     play: () => {},
-    update: (active, val) => sfx.updateCometProximity(active, 100 / (val + 0.1)),
+    update: (active, val) => sfx.updateCometProximity(active, 150 * (1 - val) + 20),
   },
 ];
 
 export function Soundboard() {
-  const [continuousStates, setContinuousStates] = useState<Record<string, { active: boolean, value: number }>>({
+  const [selectedDifficultyPreset, setSelectedDifficultyPreset] =
+    useState<DifficultyPreset>('normal');
+  const [continuousStates, setContinuousStates] = useState<
+    Record<string, { active: boolean; value: number }>
+  >({
     'Atmospheric Drag': { active: false, value: 0.5 },
     'Sun Proximity': { active: false, value: 0.5 },
     'Comet Proximity': { active: false, value: 0.5 },
@@ -562,16 +570,26 @@ export function Soundboard() {
     sfx.setVolume(1.0);
   }, []);
 
-  const handleContinuousToggle = (name: string, updateFn?: (active: boolean, val: number) => void) => {
+  const handleContinuousToggle = (
+    name: string,
+    updateFn?: (active: boolean, val: number) => void,
+  ) => {
     if (!updateFn) {
       return;
     }
     const newState = { ...continuousStates[name], active: !continuousStates[name].active };
+    if (newState.active) {
+      sfx.init();
+    }
     setContinuousStates({ ...continuousStates, [name]: newState });
     updateFn(newState.active, newState.value);
   };
 
-  const handleSliderChange = (name: string, val: number, updateFn?: (active: boolean, val: number) => void) => {
+  const handleSliderChange = (
+    name: string,
+    val: number,
+    updateFn?: (active: boolean, val: number) => void,
+  ) => {
     if (!updateFn) {
       return;
     }
@@ -587,7 +605,7 @@ export function Soundboard() {
       <header className="soundboard-header">
         <h1>Slingularity Soundboard</h1>
         <p>Real-time procedural audio audit tool</p>
-        <button className="soundboard-back-button" onClick={() => window.location.hash = ''}>
+        <button className="soundboard-back-button" onClick={() => (window.location.hash = '')}>
           Back to Game
         </button>
       </header>
@@ -607,11 +625,29 @@ export function Soundboard() {
             </div>
             <p className="sound-description">Control the dynamic Strudel.js background music.</p>
           </div>
+          <div className="music-presets">
+            {SOUND_BOARD_DIFFICULTY_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                className={`music-preset-button ${selectedDifficultyPreset === preset ? 'active' : ''}`}
+                onClick={() => {
+                  sfx.init();
+                  setSelectedDifficultyPreset(preset);
+                  if (music.isReady()) {
+                    music.playEvent('normal', 0, preset);
+                  }
+                }}
+              >
+                {DIFFICULTY_PRESET_LABELS[preset]}
+              </button>
+            ))}
+          </div>
           <div className="music-actions">
             <button
               className="play-button btn-normal"
               onClick={() => {
-                music.init().then(() => music.playEvent('normal'));
+                sfx.init();
+                music.init().then(() => music.playEvent('normal', 0, selectedDifficultyPreset));
               }}
             >
               Start
@@ -619,7 +655,8 @@ export function Soundboard() {
             <button
               className="play-button btn-orbit"
               onClick={() => {
-                music.init().then(() => music.playEvent('orbit'));
+                sfx.init();
+                music.init().then(() => music.playEvent('orbit', 0, selectedDifficultyPreset));
               }}
             >
               Orbit
@@ -627,7 +664,8 @@ export function Soundboard() {
             <button
               className="play-button btn-skip"
               onClick={() => {
-                music.init().then(() => music.playEvent('skip', 3));
+                sfx.init();
+                music.init().then(() => music.playEvent('skip', 3, selectedDifficultyPreset));
               }}
             >
               Skip
@@ -635,7 +673,8 @@ export function Soundboard() {
             <button
               className="play-button btn-victory"
               onClick={() => {
-                music.init().then(() => music.playEvent('victory'));
+                sfx.init();
+                music.init().then(() => music.playEvent('victory', 0, selectedDifficultyPreset));
               }}
             >
               Victory
@@ -643,16 +682,19 @@ export function Soundboard() {
             <button
               className="play-button btn-gameover"
               onClick={() => {
-                music.init().then(() => music.playEvent('gameover'));
+                sfx.init();
+                music.init().then(() => music.playEvent('gameover', 0, selectedDifficultyPreset));
               }}
             >
               Game Over
             </button>
-            <button className="play-button stop-button" onClick={() => music.hush()}>Stop</button>
+            <button className="play-button stop-button" onClick={() => music.hush()}>
+              Stop
+            </button>
           </div>
         </div>
 
-        {SOUNDS.map(sound => (
+        {SOUNDS.map((sound) => (
           <div key={sound.name} className={`sound-card ${sound.isContinuous ? 'continuous' : ''}`}>
             <div className="sound-info">
               <h3>{sound.name}</h3>
@@ -667,7 +709,9 @@ export function Soundboard() {
                     max="1"
                     step="0.01"
                     value={continuousStates[sound.name].value}
-                    onChange={e => handleSliderChange(sound.name, parseFloat(e.target.value), sound.update)}
+                    onChange={(e) =>
+                      handleSliderChange(sound.name, parseFloat(e.target.value), sound.update)
+                    }
                   />
                 </div>
               )}
@@ -683,7 +727,13 @@ export function Soundboard() {
                 </button>
               )}
               {!sound.isContinuous && (
-                <button className="play-button" onClick={sound.play}>
+                <button
+                  className="play-button"
+                  onClick={() => {
+                    sfx.init();
+                    sound.play();
+                  }}
+                >
                   Play
                 </button>
               )}
