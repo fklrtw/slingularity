@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/fklrtw/slingularity/compare/slingularity-v0.3.0...slingularity-v0.3.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* smooth camera framing, add max frame timing ([be4d49b](https://github.com/fklrtw/slingularity/commit/be4d49b2100277a631265be55b6f30f375d99fd3))
+
 ## [0.3.0](https://github.com/fklrtw/slingularity/compare/slingularity-v0.2.1...slingularity-v0.3.0) (2026-12-29)
 
 
