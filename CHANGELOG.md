@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/fklrtw/slingularity/compare/slingularity-v0.3.1...slingularity-v0.4.0) (2026-12-29)
+
+
+### Features
+
+* add orbital debris, VFX board, perf tuning ([8e4c257](https://github.com/fklrtw/slingularity/commit/8e4c25776b5c6a00e33bcfa314d7db3877bbd854))
+
 ## [0.3.1](https://github.com/fklrtw/slingularity/compare/slingularity-v0.3.0...slingularity-v0.3.1) (2026-12-29)
 
 
