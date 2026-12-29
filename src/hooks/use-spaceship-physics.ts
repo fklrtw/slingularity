@@ -302,7 +302,7 @@ export function useSpaceshipPhysics({
     ],
   );
 
-  // register lockstep callback on systemRef for useSolarSystemSimulation
+  // register lockstep callback on systemRef for useSolarSystemSimulation with ownership-checked cleanup
   useEffect(() => {
     const systemData = systemRef.current;
     if (!systemData) {
@@ -310,7 +310,10 @@ export function useSpaceshipPhysics({
     }
     systemData.stepSpaceshipPhysics = stepSpaceshipPhysics;
     return () => {
-      if (systemRef.current) {
+      if (systemData.stepSpaceshipPhysics === stepSpaceshipPhysics) {
+        systemData.stepSpaceshipPhysics = null;
+      }
+      if (systemRef.current?.stepSpaceshipPhysics === stepSpaceshipPhysics) {
         systemRef.current.stepSpaceshipPhysics = null;
       }
     };
@@ -319,6 +322,11 @@ export function useSpaceshipPhysics({
   useFrame((_state, delta) => {
     if (!systemRef.current || systemRef.current.counter !== resetCounter) {
       return;
+    }
+
+    // re-attach lockstep physics callback if systemRef.current was replaced after mount
+    if (systemRef.current.stepSpaceshipPhysics !== stepSpaceshipPhysics) {
+      systemRef.current.stepSpaceshipPhysics = stepSpaceshipPhysics;
     }
 
     // pause physics if menu is open

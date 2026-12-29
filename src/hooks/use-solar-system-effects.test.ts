@@ -1088,4 +1088,97 @@ describe('isPlanetVisibleOnScreen', () => {
     bandInstancedRef.current!.getColorAt(0, instanceColor);
     expect(instanceColor.getHexString()).toBe(new Color('#33dd66').getHexString());
   });
+
+  it('should skip submitting collapsing planet and ring instances when remaining scale drops below 0.01', () => {
+    let localFrameCallback: RenderCallback = () => {};
+    vi.mocked(useFrame).mockImplementation((callback: RenderCallback) => {
+      localFrameCallback = callback;
+      return null;
+    });
+
+    const localSystemRef = {
+      current: {
+        planets: [
+          { isSun: true, position: new Vector3() },
+          {
+            id: 'p1',
+            position: new Vector3(100, 0, 0),
+            velocity: new Vector3(10, 0, 0),
+            radius: 5,
+            color: '#ff0000',
+            ringColor: '#00ff00',
+            atmosphereColor: '#ffffff',
+            atmosphereRadius: 20,
+            crashRadius: 6,
+            hasRings: true,
+            ringOuterRadius: 10,
+          },
+        ],
+        counter: 0,
+      },
+    } as unknown as RefObject<SystemRefData>;
+
+    const instanceBuffers = buildSolarSystemInstanceBuffers(localSystemRef.current.planets);
+    const planetInstancedRef = {
+      current: new InstancedMesh(
+        new SphereGeometry(1, 8, 8),
+        new MeshBasicMaterial({ color: '#ffffff' }),
+        instanceBuffers.planetCount,
+      ),
+    } as RefObject<InstancedMesh | null>;
+    const ringInstancedRef = {
+      current: new InstancedMesh(
+        new CircleGeometry(1, 8),
+        new MeshBasicMaterial({ color: '#ffffff' }),
+        instanceBuffers.ringCount,
+      ),
+    } as RefObject<InstancedMesh | null>;
+
+    const annihilatedState = {
+      gameStarted: true,
+      annihilatedPlanets: new Set([1]),
+      annihilatedRings: new Set(),
+      level: 1,
+      sunRadius: 10,
+      resetCounter: 0,
+      settingsMenuOpen: false,
+      isDebug: false,
+      orbitingPlanetIndex: null,
+      gameOver: false,
+      isSpaceshipAnnihilated: false,
+      levelFinished: false,
+      isDying: false,
+      isFinishing: false,
+      settings: { shaders: 'advanced', sfxVolume: 1.0, musicVolume: 1.0 },
+    } as unknown as GameState;
+
+    vi.mocked(useGameStore).mockImplementation((selector: (state: GameState) => unknown) =>
+      selector(annihilatedState),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(annihilatedState);
+
+    renderHook(() =>
+      useSolarSystemEffects({
+        systemRef: localSystemRef,
+        planetInstancedRef,
+        cometInstancedRef: { current: null },
+        ringInstancedRef,
+        bandInstancedRef: { current: null },
+        annihilatorPoolRefs: { current: [] },
+        instanceBuffers,
+      }),
+    );
+
+    const nowSpy = vi.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(1000);
+    localFrameCallback({} as unknown as FiberType.RootState, 0.016);
+    expect(planetInstancedRef.current!.count).toBe(1);
+    expect(ringInstancedRef.current!.count).toBe(1);
+
+    // advance to 99.8% of Phase 1 where 1 - easeIn < 0.01
+    nowSpy.mockReturnValue(1000 + SHOCKWAVE_ANNIHILATION_PHASE1_DURATION * 0.998 * 1000);
+    localFrameCallback({} as unknown as FiberType.RootState, 0.016);
+    expect(planetInstancedRef.current!.count).toBe(0);
+    expect(ringInstancedRef.current!.count).toBe(0);
+  });
 });

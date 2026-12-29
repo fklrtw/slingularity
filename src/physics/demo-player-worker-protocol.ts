@@ -41,6 +41,7 @@ export interface SerializedCelestialBody {
   interstellarPassIndex?: number;
   interstellarSeed?: number;
   interstellarSystemRadius?: number;
+  interstellarBoundaryRadius?: number;
   orbitVersion?: number;
 }
 
@@ -147,6 +148,7 @@ export function serializeCelestialBodies(planets: CelestialBodyData[]): Serializ
       interstellarPassIndex: body.interstellarPassIndex,
       interstellarSeed: body.interstellarSeed,
       interstellarSystemRadius: body.interstellarSystemRadius,
+      interstellarBoundaryRadius: body.interstellarBoundaryRadius,
       orbitVersion: body.orbitVersion,
     });
   }
@@ -183,6 +185,7 @@ export function deserializeDemoPlanRequest(request: DemoWorkerPlanRequest): Demo
     interstellarPassIndex: body.interstellarPassIndex,
     interstellarSeed: body.interstellarSeed,
     interstellarSystemRadius: body.interstellarSystemRadius,
+    interstellarBoundaryRadius: body.interstellarBoundaryRadius,
     orbitVersion: body.orbitVersion,
   }));
 

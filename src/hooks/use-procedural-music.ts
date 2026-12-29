@@ -244,6 +244,11 @@ class ProceduralMusicEngine {
           },
         });
 
+        // increase scheduler lookahead latency so main-thread frame spikes do not drop notes
+        if (this.strudel?.scheduler) {
+          this.strudel.scheduler.latency = AUDIO_CONFIG.MUSIC.SCHEDULER_LATENCY_SECONDS;
+        }
+
         // tap superdough's destination node into the analyzer so music appears in soundboard charts
         this.connectOutputToAnalyzer();
 
@@ -572,6 +577,8 @@ export function useProceduralMusic() {
   }, [lastPlanetIndex, musicEnabled]);
 
   // 4. Velocity-mapped tempo read non-reactively inside useFrame
+  const lastTempoUpdateTimestampMsRef = useRef<number | null>(null);
+
   useFrame(() => {
     const storeState = useGameStore.getState();
     if (
@@ -587,6 +594,17 @@ export function useProceduralMusic() {
     ) {
       return;
     }
+
+    // throttle tempo updates so rapid frames or stalls do not spam scheduler checkpoints
+    const currentTimestampMs = performance.now();
+    if (
+      lastTempoUpdateTimestampMsRef.current !== null &&
+      currentTimestampMs - lastTempoUpdateTimestampMsRef.current <
+        AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS
+    ) {
+      return;
+    }
+    lastTempoUpdateTimestampMsRef.current = currentTimestampMs;
 
     // resolve tempo bounds from the active difficulty preset
     const activeDifficultyPreset: DifficultyPreset =

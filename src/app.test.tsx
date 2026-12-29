@@ -12,6 +12,7 @@ vi.mock('@react-three/fiber', () => ({
   useFrame: vi.fn(),
   useThree: vi.fn((selector) =>
     selector({
+      invalidate: vi.fn(),
       gl: {
         info: {
           autoReset: true,
@@ -34,6 +35,7 @@ vi.mock('./store', () => {
       shaders: 'advanced',
       detailLevel: 'high',
       resolutionScale: 'high',
+      frameRateLimit: 'native',
       antialiasing: 'high',
       sfxVolume: 1.0,
       musicVolume: 1.0,

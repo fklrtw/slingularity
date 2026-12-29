@@ -7,13 +7,18 @@ import {
   SOLAR_SYSTEM_INTERSTELLAR_COMET_SPEED_MIN,
   SOLAR_SYSTEM_PLANET_OMEGA,
 } from '../entities/solar-system.config';
+import { PHYSICS_SUN_MASS } from '../entities/sun.config';
 import {
   type AnnihilationResult,
   calculatePlanetNextState,
   checkAnnihilationCollisions,
+  computeCometGravityAcceleration,
   configureInterstellarCometPass,
+  getCometEllipticalInitialState,
+  getCometSunGravitationalParameter,
   getHyperbolicOrbitState,
   getPlanetOrbitState,
+  predictCometTrajectory,
 } from './solar-system-physics';
 
 function checkAnnihilationCollisionsHelper(
@@ -179,50 +184,176 @@ describe('Celestial Physics (via solar-system-physics)', () => {
       }
     });
 
-    it('should decrement angle and invert velocity for clockwise comets', () => {
+    it('should initialize elliptical Comets with exact vis-viva velocity and integrate under Sun gravity', () => {
       const sunPosition = new Vector3(0, 0, 0);
-      const deltaTime = 0.5;
+      const semiMajorAxis = 200;
+      const eccentricity = 0.6;
+      const semiMinorAxis = semiMajorAxis * Math.sqrt(1 - eccentricity * eccentricity);
+      const focusOffset = semiMajorAxis * eccentricity;
       const orbitRotation = Math.PI / 4;
-      const counterClockwiseComet: CelestialBodyData = {
+      const sunMass = PHYSICS_SUN_MASS;
+      const gravitationalParameter = getCometSunGravitationalParameter(sunMass);
+
+      const counterClockwisePosition = new Vector3();
+      const counterClockwiseVelocity = new Vector3();
+      const clockwisePosition = new Vector3();
+      const clockwiseVelocity = new Vector3();
+
+      getCometEllipticalInitialState(
+        1.0,
+        semiMajorAxis,
+        semiMinorAxis,
+        focusOffset,
+        sunPosition,
+        counterClockwisePosition,
+        counterClockwiseVelocity,
+        1,
+        orbitRotation,
+        sunMass,
+      );
+      getCometEllipticalInitialState(
+        1.0,
+        semiMajorAxis,
+        semiMinorAxis,
+        focusOffset,
+        sunPosition,
+        clockwisePosition,
+        clockwiseVelocity,
+        -1,
+        orbitRotation,
+        sunMass,
+      );
+
+      // opposite orbit directions must invert initial velocity at identical position
+      expect(clockwisePosition.distanceTo(counterClockwisePosition)).toBeCloseTo(0, 5);
+      expect(clockwiseVelocity.x).toBeCloseTo(-counterClockwiseVelocity.x, 5);
+      expect(clockwiseVelocity.y).toBeCloseTo(-counterClockwiseVelocity.y, 5);
+
+      // initial speed must match the exact vis-viva equation v = sqrt(mu * (2/r - 1/a))
+      const initialRadius = counterClockwisePosition.distanceTo(sunPosition);
+      const expectedVisVivaSpeed = Math.sqrt(
+        gravitationalParameter * (2 / initialRadius - 1 / semiMajorAxis),
+      );
+      expect(counterClockwiseVelocity.length()).toBeCloseTo(expectedVisVivaSpeed, 3);
+
+      // integrating unperturbed under Sun gravity preserves specific orbital energy
+      const comet: CelestialBodyData = {
         id: 'c1',
         isComet: true,
-        position: new Vector3(),
-        velocity: new Vector3(),
+        position: counterClockwisePosition.clone(),
+        velocity: counterClockwiseVelocity.clone(),
         currentAngle: 1.0,
-        semiMajorAxis: 200,
-        semiMinorAxis: 120,
-        focusOffset: 160,
+        semiMajorAxis,
+        semiMinorAxis,
+        focusOffset,
         orbitRotation,
         orbitDirection: 1,
-        radius: 5,
-        mass: 1,
-        atmosphereRadius: 10,
-        crashRadius: 6,
+        radius: 2.5,
+        mass: 440,
+        atmosphereRadius: 5,
+        crashRadius: 3,
       };
-      const clockwiseComet: CelestialBodyData = {
-        ...counterClockwiseComet,
-        id: 'c2',
-        position: new Vector3(),
+      const initialEnergy =
+        0.5 * comet.velocity.lengthSq() -
+        gravitationalParameter / comet.position.distanceTo(sunPosition);
+      const stepDelta = 1 / 600;
+      for (let step = 0; step < 300; step++) {
+        calculatePlanetNextState(comet, sunPosition, stepDelta, false);
+      }
+      const finalEnergy =
+        0.5 * comet.velocity.lengthSq() -
+        gravitationalParameter / comet.position.distanceTo(sunPosition);
+      // symplectic Euler over 300 steps preserves specific orbital energy within 1%
+      expect(Math.abs(finalEnergy - initialEnergy) / Math.abs(initialEnergy)).toBeLessThan(0.01);
+    });
+
+    it('should deflect both regular and interstellar Comets via active planet gravity', () => {
+      const sun: CelestialBodyData = {
+        id: 'sun',
+        isSun: true,
+        position: new Vector3(0, 0, 0),
         velocity: new Vector3(),
-        orbitDirection: -1,
+        radius: 15,
+        mass: PHYSICS_SUN_MASS,
+        atmosphereRadius: 15,
+        crashRadius: 15,
+      };
+      const planet: CelestialBodyData = {
+        id: 'p1',
+        isPlanet: true,
+        position: new Vector3(160, 20, 0),
+        velocity: new Vector3(),
+        radius: 8,
+        mass: 4000,
+        atmosphereRadius: 40,
+        crashRadius: 8.5,
       };
 
-      const nextCounterClockwiseAngle = calculatePlanetNextState(
-        counterClockwiseComet,
+      const makeComet = (id: string, isInterstellar: boolean): CelestialBodyData => ({
+        id,
+        isComet: true,
+        isInterstellar,
+        position: new Vector3(150, 0, 0),
+        velocity: new Vector3(0, 300, 0),
+        radius: 2.5,
+        mass: 440,
+        atmosphereRadius: 5,
+        crashRadius: 3,
+        interstellarBoundaryRadius: 800,
+      });
+
+      for (const isInterstellar of [false, true]) {
+        const unperturbedComet = makeComet('unperturbed', isInterstellar);
+        const deflectedComet = makeComet('deflected', isInterstellar);
+        const annihilatedComet = makeComet('annihilated-planet', isInterstellar);
+        const annihilatedSet = new Set([1]);
+
+        for (let step = 0; step < 30; step++) {
+          calculatePlanetNextState(unperturbedComet, sun.position, 1 / 600, false, [sun]);
+          calculatePlanetNextState(deflectedComet, sun.position, 1 / 600, false, [sun, planet]);
+          calculatePlanetNextState(
+            annihilatedComet,
+            sun.position,
+            1 / 600,
+            false,
+            [sun, planet],
+            annihilatedSet,
+          );
+        }
+
+        // active planet gravity must pull the Comet toward the planet (+X)
+        expect(deflectedComet.position.x).toBeGreaterThan(unperturbedComet.position.x);
+        // annihilated planets must exert zero gravitational pull on Comets
+        expect(annihilatedComet.position.distanceTo(unperturbedComet.position)).toBeCloseTo(0, 6);
+      }
+    });
+
+    it('should scale Comet gravitational pull when Sun mass increases', () => {
+      const sunPosition = new Vector3(0, 0, 0);
+      const baseAcceleration = new Vector3();
+      const heavyAcceleration = new Vector3();
+
+      computeCometGravityAcceleration(
+        200,
+        0,
         sunPosition,
-        deltaTime,
+        PHYSICS_SUN_MASS,
+        undefined,
+        undefined,
+        baseAcceleration,
       );
-      const nextClockwiseAngle = calculatePlanetNextState(clockwiseComet, sunPosition, deltaTime);
+      computeCometGravityAcceleration(
+        200,
+        0,
+        sunPosition,
+        PHYSICS_SUN_MASS * 2,
+        undefined,
+        undefined,
+        heavyAcceleration,
+      );
 
-      expect(nextCounterClockwiseAngle).toBeCloseTo(1.0 + deltaTime * SOLAR_SYSTEM_COMET_OMEGA, 5);
-      expect(nextClockwiseAngle).toBeCloseTo(1.0 - deltaTime * SOLAR_SYSTEM_COMET_OMEGA, 5);
-
-      // compare velocity at identical angle for opposite directions
-      calculatePlanetNextState(counterClockwiseComet, sunPosition, 0);
-      clockwiseComet.currentAngle = counterClockwiseComet.currentAngle;
-      calculatePlanetNextState(clockwiseComet, sunPosition, 0);
-      expect(clockwiseComet.velocity.x).toBeCloseTo(-counterClockwiseComet.velocity.x, 5);
-      expect(clockwiseComet.velocity.y).toBeCloseTo(-counterClockwiseComet.velocity.y, 5);
+      expect(heavyAcceleration.x).toBeCloseTo(baseAcceleration.x * 2, 4);
+      expect(heavyAcceleration.y).toBeCloseTo(0, 6);
     });
   });
 
@@ -371,9 +502,10 @@ describe('Celestial Physics (via solar-system-physics)', () => {
         (comet.semiMajorAxis ?? 0) * ((comet.focusOffset ?? 0) / (comet.semiMajorAxis ?? 1) - 1),
       ).toBeGreaterThanOrEqual(SOLAR_SYSTEM_COMET_MIN_PERIAPSIS - 1e-4);
 
-      // jump near the exit boundary so the next step exits into dormancy
-      const direction = comet.orbitDirection ?? 1;
-      comet.currentAngle = direction * ((comet.hyperbolicBound ?? 2) + 0.05);
+      // jump outside the outer boundary moving outward so the next step enters dormancy
+      const boundaryRadius = comet.interstellarBoundaryRadius ?? 800;
+      comet.position.set(boundaryRadius + 20, 0, 0);
+      comet.velocity.set(180, 0, 0);
       calculatePlanetNextState(comet, sunPosition, 0.1);
       expect(comet.isDormant).toBe(true);
       expect(comet.interstellarCooldownRemaining ?? 0).toBeGreaterThan(0);
@@ -389,6 +521,10 @@ describe('Celestial Physics (via solar-system-physics)', () => {
         -(comet.orbitDirection ?? 1) * (comet.hyperbolicBound ?? 0),
         5,
       );
+      // freshly spawned interstellar Comet moves inward (negative radial dot product)
+      expect(
+        comet.position.x * comet.velocity.x + comet.position.y * comet.velocity.y,
+      ).toBeLessThan(0);
 
       // annihilated interstellar Comet must never respawn even after cooldown expires
       comet.isDormant = true;
@@ -396,6 +532,43 @@ describe('Celestial Physics (via solar-system-physics)', () => {
       calculatePlanetNextState(comet, sunPosition, 1.0, true);
       expect(comet.isDormant).toBe(true);
       expect(comet.orbitVersion).toBe(2);
+    });
+
+    it('should predict curved Comet trajectories and stop early on Sun impact', () => {
+      const sun: CelestialBodyData = {
+        id: 'sun',
+        isSun: true,
+        position: new Vector3(0, 0, 0),
+        velocity: new Vector3(),
+        radius: 15,
+        mass: PHYSICS_SUN_MASS,
+        atmosphereRadius: 15,
+        crashRadius: 15,
+      };
+      const comet: CelestialBodyData = {
+        id: 'c1',
+        isComet: true,
+        position: new Vector3(60, 0, 0),
+        velocity: new Vector3(-200, 0, 0),
+        radius: 2.5,
+        mass: 440,
+        atmosphereRadius: 5,
+        crashRadius: 3,
+      };
+      const outPointsXY = new Float32Array((32 + 1) * 2);
+      const validSegments = predictCometTrajectory(
+        comet,
+        [sun, comet],
+        new Set(),
+        32,
+        1.0,
+        outPointsXY,
+      );
+
+      expect(validSegments).toBeGreaterThan(0);
+      expect(validSegments).toBeLessThan(32);
+      expect(outPointsXY[0]).toBeCloseTo(60, 4);
+      expect(outPointsXY[1]).toBeCloseTo(0, 4);
     });
 
     it('should skip dormant interstellar Comets during collision checks', () => {

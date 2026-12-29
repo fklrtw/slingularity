@@ -410,6 +410,8 @@ describe('useSolarSystemFactory', () => {
           expect(comet.isComet).toBe(true);
           expect(comet.isDormant).toBe(false);
           expect(comet.hyperbolicBound ?? 0).toBeGreaterThan(0);
+          expect(comet.interstellarBoundaryRadius ?? 0).toBeGreaterThan(0);
+          expect(comet.velocity.length()).toBeGreaterThan(0);
           expect(eccentricity).toBeGreaterThanOrEqual(
             SOLAR_SYSTEM_INTERSTELLAR_COMET_ECCENTRICITY_MIN - 1e-6,
           );

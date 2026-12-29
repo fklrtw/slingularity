@@ -45,6 +45,12 @@ export const APP_LOADING_MIN_DURATION_MS = 400;
 export const APP_LOADING_MOUNT_DELAY_MS = 50;
 
 /**
+ * Application version
+ * Semantic version string injected from package.json at build time.
+ */
+export const APP_VERSION: string = __APP_VERSION__;
+
+/**
  * Fallback loading screen duration in milliseconds
  * Used when the browser does not support renderer.compileAsync().
  */

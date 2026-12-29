@@ -2,6 +2,7 @@ import chroma from 'chroma-js';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Mesh } from 'three';
+import { APP_VERSION } from '../../app.config';
 import { sfx } from '../../audio/sfx-proxy';
 import { DIFFICULTY_PRESET_LABELS } from '../../difficulty.config';
 import type { SystemRefData } from '../../entities/solar-system';
@@ -98,6 +99,7 @@ export function formatDebugStatsSummary(params: {
   postProcessing: boolean;
   detailLevel: string;
   resolutionScale: string;
+  frameRateLimit: string;
   antialiasing: string;
 }): string {
   const {
@@ -110,16 +112,18 @@ export function formatDebugStatsSummary(params: {
     postProcessing,
     detailLevel,
     resolutionScale,
+    frameRateLimit,
     antialiasing,
   } = params;
   return [
     `Level: ${level} (${totalPlanets} planets)`,
     `FPS: ${framesPerSecond}`,
+    `CPU: ${renderStats.cpuTimeMs.toFixed(1)}ms | Frame: ${renderStats.frameTimeMs.toFixed(1)}ms`,
     `Calls: ${renderStats.calls}`,
     `Triangles: ${renderStats.triangles}`,
     `Geometries: ${renderStats.geometries}`,
     `Programs: ${renderStats.programs}`,
-    `Settings: shadows=${shadows}, shaders=${shaders}, postProcessing=${postProcessing ? 'on' : 'off'}, detail=${detailLevel}, resolution=${resolutionScale}, antialiasing=${antialiasing}`,
+    `Settings: shadows=${shadows}, shaders=${shaders}, postProcessing=${postProcessing ? 'on' : 'off'}, detail=${detailLevel}, resolution=${resolutionScale}, fpsLimit=${frameRateLimit}, antialiasing=${antialiasing}`,
   ].join('\n');
 }
 
@@ -164,6 +168,7 @@ export function Hud({
   const scoreRef = useRef<HTMLDivElement>(null);
   const distanceRef = useRef<HTMLDivElement>(null);
   const sunBarRef = useRef<HTMLDivElement>(null);
+  const planetMarkersRef = useRef<HTMLDivElement>(null);
   const spaceshipMarkerRef = useRef<HTMLDivElement>(null);
   const velocityArcRef = useRef<SVGPathElement>(null);
   const velocityTextRef = useRef<HTMLDivElement>(null);
@@ -196,6 +201,8 @@ export function Hud({
       triangles: 0,
       geometries: 0,
       programs: 0,
+      cpuTimeMs: 0,
+      frameTimeMs: 0,
     };
 
     const summaryText = formatDebugStatsSummary({
@@ -208,6 +215,7 @@ export function Hud({
       postProcessing: state.settings.postProcessing,
       detailLevel: state.settings.detailLevel,
       resolutionScale: state.settings.resolutionScale,
+      frameRateLimit: String(state.settings.frameRateLimit),
       antialiasing: state.settings.antialiasing,
     });
 
@@ -261,6 +269,7 @@ export function Hud({
       scoreRef,
       distanceRef,
       sunBarRef,
+      planetMarkersRef,
       spaceshipMarkerRef,
       velocityArcRef,
       velocityTextRef,
@@ -290,14 +299,13 @@ export function Hud({
       {/* slim full-width top cockpit canopy bar */}
       <section ref={cockpitBarRef} className="hud-cockpit-bar" aria-label="Cockpit telemetry">
         <div className="hud-cockpit-instruments-strip">
-          {/* dedicated level bay */}
-          <div className="hud-instrument-bay hud-level-bay">
-            <span className="hud-common hud-micro-label">{TEXT_HUD_LEVEL}</span>
-            <span className="hud-common hud-level-value">{level}</span>
-          </div>
-
-          {/* mission status bay: planets and difficulty preset badge */}
+          {/* mission status bay: level, planets, and difficulty stacked vertically */}
           <div className="hud-instrument-bay hud-status-bay">
+            <div className="hud-status-cell">
+              <span className="hud-common hud-micro-label">{TEXT_HUD_LEVEL}</span>
+              <span className="hud-common hud-level-value">{level}</span>
+            </div>
+
             {totalPlanets > 1 && (
               <div className="hud-status-cell">
                 <span className="hud-common hud-micro-label">{TEXT_HUD_PLANETS}</span>
@@ -313,41 +321,24 @@ export function Hud({
                 {difficultyLabel}
               </span>
             </div>
-
-            {demoPlayerEnabled && (
-              <button
-                type="button"
-                className="hud-common hud-demo-badge"
-                title={TEXT_HUD_DEMO_TITLE}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (useGameStore.getState().settings.sfxEnabled) {
-                    sfx.playUIClick();
-                  }
-                  updateDemoPlayerSettings({ enabled: false });
-                  resetGame(false);
-                }}
-              >
-                {TEXT_HUD_DEMO}
-              </button>
-            )}
           </div>
 
-          {/* score bay (hidden when debug mode is active) */}
-          {!debugEnabled && (
-            <div className="hud-instrument-bay hud-telemetry-cell">
-              <div className="hud-common hud-micro-label">{TEXT_HUD_SCORE}</div>
-              <div ref={scoreRef} className="hud-common hud-score-value">
-                0
+          {/* telemetry bay: score (hidden in debug mode) and traveled distance */}
+          <div className="hud-instrument-bay hud-telemetry-bay">
+            {!debugEnabled && (
+              <div className="hud-telemetry-item">
+                <div className="hud-common hud-micro-label">{TEXT_HUD_SCORE}</div>
+                <div ref={scoreRef} className="hud-common hud-score-value">
+                  0
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* traveled distance odometer bay */}
-          <div className="hud-instrument-bay hud-telemetry-cell">
-            <div className="hud-common hud-micro-label">{TEXT_HUD_DISTANCE}</div>
-            <div ref={distanceRef} className="hud-common hud-distance-value">
-              0u
+            <div className="hud-telemetry-item">
+              <div className="hud-common hud-micro-label">{TEXT_HUD_DISTANCE}</div>
+              <div ref={distanceRef} className="hud-common hud-distance-value">
+                0u
+              </div>
             </div>
           </div>
 
@@ -408,6 +399,7 @@ export function Hud({
             <div className="hud-sun-gauge-track">
               <div ref={sunBarRef} className="hud-sun-gauge-fill" />
               <div className="hud-sun-gauge-ticks" aria-hidden="true" />
+              <div ref={planetMarkersRef} className="hud-planet-markers" aria-hidden="true" />
               <div ref={spaceshipMarkerRef} className="hud-spaceship-marker" />
             </div>
           </div>
@@ -417,17 +409,8 @@ export function Hud({
       {/* hidden frames-per-second target updated by useHudEffects */}
       <div ref={framesPerSecondRef} className="hud-hidden" />
 
-      {/* bottom-left restart and settings controls */}
+      {/* bottom-left vertical action controls with restart at the bottom */}
       <div className="hud-controls-container">
-        <button
-          type="button"
-          onClick={() => resetGame()}
-          className="hud-common hud-control-button hud-icon-button"
-          title={TEXT_RESTART_HINT}
-        >
-          <span className="material-symbols-outlined hud-icon-glyph">restart_alt</span>
-        </button>
-        <SettingsMenu />
         {/* returns to the start screen by fully resetting the mission */}
         <button
           type="button"
@@ -437,90 +420,125 @@ export function Hud({
         >
           <span className="material-symbols-outlined hud-icon-glyph">home</span>
         </button>
+        <SettingsMenu />
+        <button
+          type="button"
+          onClick={() => resetGame()}
+          className="hud-common hud-control-button hud-icon-button"
+          title={TEXT_RESTART_HINT}
+        >
+          <span className="material-symbols-outlined hud-icon-glyph">restart_alt</span>
+        </button>
       </div>
 
-      {debugEnabled && (
-        <div className="hud-debug-container">
-          {/* debug level jump: restarts the mission directly at the entered level */}
-          <form
-            className="hud-common hud-debug-level-form"
-            // skip native min/max validation so out-of-range values are clamped instead of blocked
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              const enteredLevel = Number.parseInt(debugLevelInputRef.current?.value ?? '', 10);
-              // ignore empty or non-numeric input, clamp to the supported range
-              if (Number.isNaN(enteredLevel)) {
-                return;
-              }
-              setLevel(Math.min(HUD_DEBUG_LEVEL_MAX, Math.max(1, enteredLevel)));
-            }}
-            // keep typed keys (R, Space) from reaching the global game input handler
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-            <label htmlFor="hud-debug-level-input">{TEXT_HUD_LEVEL}</label>
-            <input
-              id="hud-debug-level-input"
-              ref={debugLevelInputRef}
-              // re-mount when the level changes so the field always shows the current level
-              key={level}
-              className="hud-debug-level-input"
-              type="number"
-              min={1}
-              max={HUD_DEBUG_LEVEL_MAX}
-              defaultValue={level}
-            />
-            <button type="submit" className="hud-control-button hud-debug-level-button">
-              {TEXT_HUD_DEBUG_LEVEL_APPLY}
-            </button>
-            <button
-              type="button"
-              className="hud-control-button hud-debug-level-button hud-debug-copy-button"
-              onClick={handleCopyDebugStats}
+      {/* bottom-right stack: debug overlay, demo badge, and disclaimer */}
+      <div className="hud-bottom-right">
+        {debugEnabled && (
+          <div className="hud-debug-container">
+            {/* debug level jump: restarts the mission directly at the entered level */}
+            <form
+              className="hud-common hud-debug-level-form"
+              // skip native min/max validation so out-of-range values are clamped instead of blocked
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                const enteredLevel = Number.parseInt(debugLevelInputRef.current?.value ?? '', 10);
+                // ignore empty or non-numeric input, clamp to the supported range
+                if (Number.isNaN(enteredLevel)) {
+                  return;
+                }
+                setLevel(Math.min(HUD_DEBUG_LEVEL_MAX, Math.max(1, enteredLevel)));
+              }}
+              // keep typed keys (R, Space) from reaching the global game input handler
+              onKeyDown={(event) => event.stopPropagation()}
             >
-              {copiedFeedback ? TEXT_HUD_DEBUG_COPIED : TEXT_HUD_DEBUG_COPY_STATS}
-            </button>
-            <button
-              type="button"
-              className="hud-control-button hud-debug-level-button hud-debug-copy-button"
-              onClick={handleCopyDemoLog}
-            >
-              {demoLogCopiedFeedback ? TEXT_HUD_DEBUG_COPIED : TEXT_HUD_DEBUG_COPY_DEMO_LOG}
-            </button>
-          </form>
-          <div ref={debugRef} className="hud-common hud-debug-content" />
-        </div>
-      )}
+              <label htmlFor="hud-debug-level-input">{TEXT_HUD_LEVEL}</label>
+              <input
+                id="hud-debug-level-input"
+                ref={debugLevelInputRef}
+                // re-mount when the level changes so the field always shows the current level
+                key={level}
+                className="hud-debug-level-input"
+                type="number"
+                min={1}
+                max={HUD_DEBUG_LEVEL_MAX}
+                defaultValue={level}
+              />
+              <button type="submit" className="hud-control-button hud-debug-level-button">
+                {TEXT_HUD_DEBUG_LEVEL_APPLY}
+              </button>
+              <button
+                type="button"
+                className="hud-control-button hud-debug-level-button hud-debug-copy-button"
+                onClick={handleCopyDebugStats}
+              >
+                {copiedFeedback ? TEXT_HUD_DEBUG_COPIED : TEXT_HUD_DEBUG_COPY_STATS}
+              </button>
+              <button
+                type="button"
+                className="hud-control-button hud-debug-level-button hud-debug-copy-button"
+                onClick={handleCopyDemoLog}
+              >
+                {demoLogCopiedFeedback ? TEXT_HUD_DEBUG_COPIED : TEXT_HUD_DEBUG_COPY_DEMO_LOG}
+              </button>
+            </form>
+            <div ref={debugRef} className="hud-common hud-debug-content" />
+          </div>
+        )}
 
-      <div className="hud-common hud-disclaimer">
-        <div className="hud-disclaimer-row">v0.0.1 | Made with Gemini</div>
-        <div className="hud-disclaimer-row">
-          © 2026{' '}
-          <a href="https://github.com/fklrtw" target="_blank" rel="noreferrer" className="hud-link">
-            fklrtw
-          </a>{' '}
-          |{' '}
-          <a
-            href="#privacy"
+        {demoPlayerEnabled && (
+          <button
+            type="button"
+            className="hud-common hud-demo-badge"
+            title={TEXT_HUD_DEMO_TITLE}
             onClick={(event) => {
-              event.preventDefault();
-              setPrivacyMenuOpen(true);
+              event.stopPropagation();
+              if (useGameStore.getState().settings.sfxEnabled) {
+                sfx.playUIClick();
+              }
+              updateDemoPlayerSettings({ enabled: false });
+              resetGame(false);
             }}
-            className="hud-link"
           >
-            Privacy
-          </a>{' '}
-          |{' '}
-          <a
-            href="#credits"
-            onClick={(event) => {
-              event.preventDefault();
-              setCreditsMenuOpen(true);
-            }}
-            className="hud-link"
-          >
-            Credits
-          </a>
+            {TEXT_HUD_DEMO}
+          </button>
+        )}
+
+        <div className="hud-common hud-disclaimer">
+          <div className="hud-disclaimer-row">v{APP_VERSION} | Made with Gemini</div>
+          <div className="hud-disclaimer-row">
+            © 2026{' '}
+            <a
+              href="https://github.com/fklrtw"
+              target="_blank"
+              rel="noreferrer"
+              className="hud-link"
+            >
+              fklrtw
+            </a>{' '}
+            |{' '}
+            <a
+              href="#privacy"
+              onClick={(event) => {
+                event.preventDefault();
+                setPrivacyMenuOpen(true);
+              }}
+              className="hud-link"
+            >
+              Privacy
+            </a>{' '}
+            |{' '}
+            <a
+              href="#credits"
+              onClick={(event) => {
+                event.preventDefault();
+                setCreditsMenuOpen(true);
+              }}
+              className="hud-link"
+            >
+              Credits
+            </a>
+          </div>
         </div>
       </div>
 

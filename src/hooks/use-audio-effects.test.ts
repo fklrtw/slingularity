@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { sfx } from './use-audio-effects';
+import { AUDIO_CONFIG } from '../audio.config';
+import { SFXEngine, sfx } from './use-audio-effects';
+
+const mockAudioContextConstructorCalls: unknown[][] = [];
+const mockCreateBufferCalls: number[] = [];
+const mockGainSetTargetAtTime = vi.fn();
+const mockFilterSetTargetAtTime = vi.fn();
 
 // Mock AudioContext and its nodes
 class MockGainNode {
@@ -8,6 +14,7 @@ class MockGainNode {
     setValueAtTime: vi.fn(),
     linearRampToValueAtTime: vi.fn(),
     exponentialRampToValueAtTime: vi.fn(),
+    setTargetAtTime: mockGainSetTargetAtTime,
   };
 
   connect = vi.fn();
@@ -19,16 +26,37 @@ class MockAnalyserNode {
   connect = vi.fn();
 }
 
+class MockOscillatorNode {
+  type = 'sine';
+  frequency = {
+    value: 0,
+    setValueAtTime: vi.fn(),
+    exponentialRampToValueAtTime: vi.fn(),
+  };
+
+  connect = vi.fn();
+  start = vi.fn();
+  stop = vi.fn();
+}
+
 class MockAudioContext {
   currentTime = 0;
   state = 'suspended';
   sampleRate = 44100;
 
+  constructor(...args: unknown[]) {
+    mockAudioContextConstructorCalls.push(args);
+  }
+
   createGain = vi.fn(() => new MockGainNode());
   createAnalyser = vi.fn(() => new MockAnalyserNode());
-  createBuffer = vi.fn(() => ({
-    getChannelData: vi.fn(() => new Float32Array(this.sampleRate * 2)),
-  }));
+  createOscillator = vi.fn(() => new MockOscillatorNode());
+  createBuffer = vi.fn((_channels: number, length: number) => {
+    mockCreateBufferCalls.push(length);
+    return {
+      getChannelData: vi.fn(() => new Float32Array(length)),
+    };
+  });
   createBufferSource = vi.fn(() => ({
     buffer: null,
     loop: false,
@@ -41,7 +69,10 @@ class MockAudioContext {
     type: 'lowpass',
     frequency: {
       value: 0,
+      setValueAtTime: vi.fn(),
       linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: mockFilterSetTargetAtTime,
     },
     Q: {
       value: 0,
@@ -57,6 +88,8 @@ class MockAudioContext {
 describe('SFXEngine Volume Mapping', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAudioContextConstructorCalls.length = 0;
+    mockCreateBufferCalls.length = 0;
     // @ts-expect-error Mocking global window
     global.window = {
       AudioContext: MockAudioContext,
@@ -96,6 +129,8 @@ describe('SFXEngine Volume Mapping', () => {
 describe('SFXEngine Fade and Reset', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAudioContextConstructorCalls.length = 0;
+    mockCreateBufferCalls.length = 0;
     // @ts-expect-error Mocking global window
     global.window = {
       AudioContext: MockAudioContext,
@@ -117,9 +152,86 @@ describe('SFXEngine Fade and Reset', () => {
   });
 });
 
+describe('SFXEngine Performance Resilience', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAudioContextConstructorCalls.length = 0;
+    mockCreateBufferCalls.length = 0;
+    // @ts-expect-error Mocking global window
+    global.window = {
+      AudioContext: MockAudioContext,
+    };
+  });
+
+  it('initializes AudioContext with playback latencyHint and reuses one shared noise buffer', () => {
+    const engine = new SFXEngine();
+    engine.init();
+
+    expect(mockAudioContextConstructorCalls).toHaveLength(1);
+    expect(mockAudioContextConstructorCalls[0]).toEqual([{ latencyHint: 'playback' }]);
+    expect(mockCreateBufferCalls).toHaveLength(1);
+
+    // triggering noise-heavy one-shots and continuous effects must not allocate extra buffers
+    engine.playPlanetAnnihilation();
+    engine.playCrash();
+    engine.playSunFall();
+    engine.updateAtmosphericDrag(true, 0.5);
+    engine.updateCometProximity(true, 50);
+    engine.updateSunProximity(true, 50);
+
+    expect(mockCreateBufferCalls).toHaveLength(1);
+
+    engine.updateAtmosphericDrag(false, 0);
+    engine.updateCometProximity(false, 1000);
+    engine.updateSunProximity(false, 1000);
+  });
+
+  it('smooths continuous parameters with setTargetAtTime and cancels pending stop timers on reactivation', () => {
+    vi.useFakeTimers();
+    const engine = new SFXEngine();
+    const listener = vi.fn();
+    const removeListener = engine.addSfxListener(listener);
+
+    try {
+      engine.init();
+      engine.updateAtmosphericDrag(true, 0.5);
+      expect(mockGainSetTargetAtTime).toHaveBeenCalledWith(
+        expect.any(Number),
+        0,
+        AUDIO_CONFIG.SFX.CONTINUOUS_PARAM_TIME_CONSTANT_SECONDS,
+      );
+
+      engine.updateCometProximity(true, 40);
+      expect(mockFilterSetTargetAtTime).toHaveBeenCalledWith(
+        expect.any(Number),
+        0,
+        AUDIO_CONFIG.SFX.CONTINUOUS_PARAM_TIME_CONSTANT_SECONDS,
+      );
+
+      // begin teardown then reactivate before timeout elapses
+      engine.updateAtmosphericDrag(false, 0);
+      vi.advanceTimersByTime(AUDIO_CONFIG.SFX.CONTINUOUS_STOP_DELAY_MS / 2);
+      engine.updateAtmosphericDrag(true, 0.8);
+      vi.advanceTimersByTime(AUDIO_CONFIG.SFX.CONTINUOUS_STOP_DELAY_MS);
+
+      // drag notification fired only once because the original source was preserved
+      const dragNotifications = listener.mock.calls.filter((call) => call[0].type === 'drag');
+      expect(dragNotifications).toHaveLength(1);
+    } finally {
+      engine.updateAtmosphericDrag(false, 0);
+      engine.updateCometProximity(false, 1000);
+      vi.runAllTimers();
+      removeListener();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('SFXEngine Continuous Notifications', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAudioContextConstructorCalls.length = 0;
+    mockCreateBufferCalls.length = 0;
     // @ts-expect-error Mocking global window
     global.window = {
       AudioContext: MockAudioContext,

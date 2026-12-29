@@ -2,6 +2,10 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type GameState, useGameStore } from '../store';
 import { type RenderStatsSnapshot, useRenderStats } from './use-render-stats';
+import {
+  RENDER_STATS_MAX_VALID_FRAME_TIME_MS,
+  RENDER_STATS_TIMING_SMOOTHING_ALPHA,
+} from './use-render-stats.config';
 
 interface MockRendererInfo {
   autoReset: boolean;
@@ -42,6 +46,15 @@ describe('useRenderStats', () => {
     },
   });
 
+  const createEmptyStats = (): RenderStatsSnapshot => ({
+    calls: 0,
+    triangles: 0,
+    geometries: 0,
+    programs: 0,
+    cpuTimeMs: 0,
+    frameTimeMs: 0,
+  });
+
   const setDebugMode = (isDebug: boolean) => {
     const state = { isDebug } as unknown as GameState;
     vi.mocked(useGameStore).mockImplementation((selector: (currentState: GameState) => unknown) =>
@@ -59,9 +72,7 @@ describe('useRenderStats', () => {
 
   it('should disable autoReset, snapshot render stats at priority -5, and reset when debug is enabled', () => {
     setDebugMode(true);
-    const renderStatsRef = {
-      current: { calls: 0, triangles: 0, geometries: 0, programs: 0 } as RenderStatsSnapshot,
-    };
+    const renderStatsRef = { current: createEmptyStats() };
 
     renderHook(() => useRenderStats(renderStatsRef));
 
@@ -71,20 +82,62 @@ describe('useRenderStats', () => {
 
     capturedFrameCallback?.({ gl: mockRenderer });
 
-    expect(renderStatsRef.current).toEqual({
-      calls: 42,
-      triangles: 1200,
-      geometries: 7,
-      programs: 3,
-    });
+    expect(renderStatsRef.current.calls).toBe(42);
+    expect(renderStatsRef.current.triangles).toBe(1200);
+    expect(renderStatsRef.current.geometries).toBe(7);
+    expect(renderStatsRef.current.programs).toBe(3);
     expect(mockRenderer.info.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it('should measure and smooth cpuTimeMs and frameTimeMs while ignoring long pauses', async () => {
+    setDebugMode(true);
+    let currentTimestampMs = 100;
+    const performanceNowSpy = vi
+      .spyOn(performance, 'now')
+      .mockImplementation(() => currentTimestampMs);
+
+    try {
+      const renderStatsRef = { current: createEmptyStats() };
+      renderHook(() => useRenderStats(renderStatsRef));
+
+      // frame 1: seeds baseline timestamp and measures 4 ms CPU work
+      capturedFrameCallback?.({ gl: mockRenderer });
+      currentTimestampMs = 104;
+      await Promise.resolve();
+      expect(renderStatsRef.current.frameTimeMs).toBe(0);
+      expect(renderStatsRef.current.cpuTimeMs).toBeCloseTo(4, 5);
+
+      // frame 2: 20 ms frame interval and 6 ms CPU work
+      currentTimestampMs = 120;
+      capturedFrameCallback?.({ gl: mockRenderer });
+      currentTimestampMs = 126;
+      await Promise.resolve();
+      expect(renderStatsRef.current.frameTimeMs).toBeCloseTo(20, 5);
+      expect(renderStatsRef.current.cpuTimeMs).toBeCloseTo(
+        4 + (6 - 4) * RENDER_STATS_TIMING_SMOOTHING_ALPHA,
+        5,
+      );
+
+      // frame 3: 30 ms frame interval smooths frameTimeMs
+      currentTimestampMs = 150;
+      capturedFrameCallback?.({ gl: mockRenderer });
+      currentTimestampMs = 156;
+      await Promise.resolve();
+      const expectedSmoothedFrameTimeMs = 20 + (30 - 20) * RENDER_STATS_TIMING_SMOOTHING_ALPHA;
+      expect(renderStatsRef.current.frameTimeMs).toBeCloseTo(expectedSmoothedFrameTimeMs, 5);
+
+      // frame 4: multi-second background pause exceeds max valid interval and is ignored
+      currentTimestampMs = 150 + RENDER_STATS_MAX_VALID_FRAME_TIME_MS + 500;
+      capturedFrameCallback?.({ gl: mockRenderer });
+      expect(renderStatsRef.current.frameTimeMs).toBeCloseTo(expectedSmoothedFrameTimeMs, 5);
+    } finally {
+      performanceNowSpy.mockRestore();
+    }
   });
 
   it('should restore original autoReset on unmount and when debug mode turns off', () => {
     setDebugMode(true);
-    const renderStatsRef = {
-      current: { calls: 0, triangles: 0, geometries: 0, programs: 0 } as RenderStatsSnapshot,
-    };
+    const renderStatsRef = { current: createEmptyStats() };
 
     const { rerender, unmount } = renderHook(() => useRenderStats(renderStatsRef));
     expect(mockRenderer.info.autoReset).toBe(false);
@@ -104,7 +157,14 @@ describe('useRenderStats', () => {
   it('should leave autoReset untouched and skip snapshotting when debug is disabled', () => {
     setDebugMode(false);
     const renderStatsRef = {
-      current: { calls: 1, triangles: 2, geometries: 3, programs: 4 } as RenderStatsSnapshot,
+      current: {
+        calls: 1,
+        triangles: 2,
+        geometries: 3,
+        programs: 4,
+        cpuTimeMs: 5,
+        frameTimeMs: 16,
+      },
     };
 
     renderHook(() => useRenderStats(renderStatsRef));
@@ -117,6 +177,8 @@ describe('useRenderStats', () => {
       triangles: 2,
       geometries: 3,
       programs: 4,
+      cpuTimeMs: 5,
+      frameTimeMs: 16,
     });
     expect(mockRenderer.info.reset).not.toHaveBeenCalled();
   });
@@ -125,7 +187,14 @@ describe('useRenderStats', () => {
     setDebugMode(true);
     mockRenderer = createMockRenderer({ programs: null });
     const renderStatsRef = {
-      current: { calls: 0, triangles: 0, geometries: 0, programs: 5 } as RenderStatsSnapshot,
+      current: {
+        calls: 0,
+        triangles: 0,
+        geometries: 0,
+        programs: 5,
+        cpuTimeMs: 0,
+        frameTimeMs: 0,
+      },
     };
 
     renderHook(() => useRenderStats(renderStatsRef));

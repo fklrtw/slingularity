@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { APP_VERSION } from '../../app.config';
 import './credits-menu.css';
 
 interface CreditsMenuProps {
@@ -119,7 +120,7 @@ export function CreditsMenu({ onClose }: CreditsMenuProps) {
             Close
           </button>
         </div>
-        <div className="credits-footer">v0.0.1 &copy; 2026 Slingularity</div>
+        <div className="credits-footer">v{APP_VERSION} &copy; 2026 Slingularity</div>
       </div>
     </div>,
     document.body,

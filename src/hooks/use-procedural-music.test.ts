@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AUDIO_CONFIG } from '../audio.config';
 import { type GameState, useGameStore } from '../store';
 import { music, useProceduralMusic } from './use-procedural-music';
 
@@ -11,10 +12,12 @@ vi.mock('@react-three/fiber', () => ({
 const mockStrudelEvaluate = vi.fn();
 const mockStrudelStop = vi.fn();
 const mockStrudelOn = vi.fn();
+const mockStrudelScheduler = { latency: 0.1 };
 const mockInitStrudel = vi.fn().mockResolvedValue({
   evaluate: mockStrudelEvaluate,
   stop: mockStrudelStop,
   on: mockStrudelOn,
+  scheduler: mockStrudelScheduler,
 });
 
 const mockDestinationGainConnect = vi.fn();
@@ -84,6 +87,7 @@ describe('useProceduralMusic', () => {
     music.connectedAnalyzerSource = null;
     music.currentDifficultyPreset = 'normal';
     music.lastCps = 1.0;
+    mockStrudelScheduler.latency = 0.1;
     mockSfxGetAnalyzer.mockReturnValue(mockAnalyzer);
     mockGetSuperdoughAudioController.mockReturnValue({
       output: {
@@ -205,46 +209,57 @@ describe('useProceduralMusic', () => {
   });
 
   it('scales tempo linearly from 400->60 BPM to 1000->80 BPM', async () => {
-    let frameCallback: (() => void) | null = null;
-    vi.mocked(useFrame).mockImplementation((callback) => {
-      frameCallback = () => callback({} as never, 0.016);
-      return null;
-    });
+    let currentTimestampMs = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => currentTimestampMs);
 
-    const state = createState({ velocity: 700 });
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
-      selector(state),
-    );
-    vi.mocked(useGameStore.getState).mockReturnValue(state);
+    try {
+      let frameCallback: (() => void) | null = null;
+      vi.mocked(useFrame).mockImplementation((callback) => {
+        frameCallback = () => callback({} as never, 0.016);
+        return null;
+      });
 
-    renderHook(() => useProceduralMusic());
+      const state = createState({ velocity: 700 });
+      vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+        selector(state),
+      );
+      vi.mocked(useGameStore.getState).mockReturnValue(state);
 
-    await waitFor(() => {
-      expect(mockInitStrudel).toHaveBeenCalled();
-      expect(mockStrudelEvaluate).toHaveBeenCalled();
-    });
+      renderHook(() => useProceduralMusic());
 
-    mockStrudelEvaluate.mockClear();
-    expect(frameCallback).not.toBeNull();
-    frameCallback!();
+      await waitFor(() => {
+        expect(mockInitStrudel).toHaveBeenCalled();
+        expect(mockStrudelEvaluate).toHaveBeenCalled();
+      });
 
-    // midpoint velocity 700 maps to 70 BPM = 70 / 60 cycles per second
-    const expectedCps = 70 / 60;
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-      expect.stringContaining(`setcps(${expectedCps})`),
-    );
+      mockStrudelEvaluate.mockClear();
+      expect(frameCallback).not.toBeNull();
+      frameCallback!();
 
-    // upper clamp at velocity >= 1000 maps to 80 BPM = 80 / 60 cycles per second
-    mockStrudelEvaluate.mockClear();
-    state.velocity = 1200;
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining(`setcps(${80 / 60})`));
+      // midpoint velocity 700 maps to 70 BPM = 70 / 60 cycles per second
+      const expectedCps = 70 / 60;
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${expectedCps})`),
+      );
 
-    // lower clamp at velocity <= 400 maps to 60 BPM = 1 cycles per second
-    mockStrudelEvaluate.mockClear();
-    state.velocity = 200;
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining('setcps(1)'));
+      // upper clamp at velocity >= 1000 maps to 80 BPM = 80 / 60 cycles per second
+      mockStrudelEvaluate.mockClear();
+      currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
+      state.velocity = 1200;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${80 / 60})`),
+      );
+
+      // lower clamp at velocity <= 400 maps to 60 BPM = 1 cycles per second
+      mockStrudelEvaluate.mockClear();
+      currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
+      state.velocity = 200;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining('setcps(1)'));
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('prefers direct setCps over evaluate when available', () => {
@@ -349,99 +364,129 @@ describe('useProceduralMusic', () => {
   });
 
   it('uses C lydian arrangement and 54-72 BPM range for easy difficulty', async () => {
-    let frameCallback: (() => void) | null = null;
-    vi.mocked(useFrame).mockImplementation((callback) => {
-      frameCallback = () => callback({} as never, 0.016);
-      return null;
-    });
+    let currentTimestampMs = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => currentTimestampMs);
 
-    const state = createState({
-      velocity: 700,
-      settings: {
-        ...createState({}).settings,
-        difficultyPreset: 'easy',
-      },
-    });
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
-      selector(state),
-    );
-    vi.mocked(useGameStore.getState).mockReturnValue(state);
+    try {
+      let frameCallback: (() => void) | null = null;
+      vi.mocked(useFrame).mockImplementation((callback) => {
+        frameCallback = () => callback({} as never, 0.016);
+        return null;
+      });
 
-    renderHook(() => useProceduralMusic());
+      const state = createState({
+        velocity: 700,
+        settings: {
+          ...createState({}).settings,
+          difficultyPreset: 'easy',
+        },
+      });
+      vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+        selector(state),
+      );
+      vi.mocked(useGameStore.getState).mockReturnValue(state);
 
-    await waitFor(() => {
-      expect(mockStrudelEvaluate).toHaveBeenCalled();
-    });
+      renderHook(() => useProceduralMusic());
 
-    const initialCode = mockStrudelEvaluate.mock.calls[0][0];
-    expect(initialCode).toContain('.scale("C:lydian")');
-    expect(initialCode).toContain('note(irand(8).segment(4))');
-    expect(initialCode).toContain('note("0 4")');
+      await waitFor(() => {
+        expect(mockStrudelEvaluate).toHaveBeenCalled();
+      });
 
-    // midpoint velocity 700 maps to 63 BPM = 63 / 60 cycles per second
-    mockStrudelEvaluate.mockClear();
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining(`setcps(${63 / 60})`));
+      const initialCode = mockStrudelEvaluate.mock.calls[0][0];
+      expect(initialCode).toContain('.scale("C:lydian")');
+      expect(initialCode).toContain('note(irand(8).segment(4))');
+      expect(initialCode).toContain('note("0 4")');
 
-    // upper clamp at velocity >= 1000 maps to 72 BPM
-    mockStrudelEvaluate.mockClear();
-    state.velocity = 1200;
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining(`setcps(${72 / 60})`));
+      // midpoint velocity 700 maps to 63 BPM = 63 / 60 cycles per second
+      mockStrudelEvaluate.mockClear();
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${63 / 60})`),
+      );
 
-    // lower clamp at velocity <= 400 maps to 54 BPM
-    mockStrudelEvaluate.mockClear();
-    state.velocity = 200;
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining(`setcps(${54 / 60})`));
+      // upper clamp at velocity >= 1000 maps to 72 BPM
+      mockStrudelEvaluate.mockClear();
+      currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
+      state.velocity = 1200;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${72 / 60})`),
+      );
+
+      // lower clamp at velocity <= 400 maps to 54 BPM
+      mockStrudelEvaluate.mockClear();
+      currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
+      state.velocity = 200;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${54 / 60})`),
+      );
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('uses D minor melodic arrangement and 64-84 BPM range for hard difficulty', async () => {
-    let frameCallback: (() => void) | null = null;
-    vi.mocked(useFrame).mockImplementation((callback) => {
-      frameCallback = () => callback({} as never, 0.016);
-      return null;
-    });
+    let currentTimestampMs = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => currentTimestampMs);
 
-    const state = createState({
-      velocity: 700,
-      settings: {
-        ...createState({}).settings,
-        difficultyPreset: 'hard',
-      },
-    });
-    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
-      selector(state),
-    );
-    vi.mocked(useGameStore.getState).mockReturnValue(state);
+    try {
+      let frameCallback: (() => void) | null = null;
+      vi.mocked(useFrame).mockImplementation((callback) => {
+        frameCallback = () => callback({} as never, 0.016);
+        return null;
+      });
 
-    renderHook(() => useProceduralMusic());
+      const state = createState({
+        velocity: 700,
+        settings: {
+          ...createState({}).settings,
+          difficultyPreset: 'hard',
+        },
+      });
+      vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+        selector(state),
+      );
+      vi.mocked(useGameStore.getState).mockReturnValue(state);
 
-    await waitFor(() => {
-      expect(mockStrudelEvaluate).toHaveBeenCalled();
-    });
+      renderHook(() => useProceduralMusic());
 
-    const initialCode = mockStrudelEvaluate.mock.calls[0][0];
-    expect(initialCode).toContain('.scale("D:minor")');
-    expect(initialCode).toContain('note("0 2 4 7 5 4 2 0")');
-    expect(initialCode).toContain('note("0 0 5 3")');
+      await waitFor(() => {
+        expect(mockStrudelEvaluate).toHaveBeenCalled();
+      });
 
-    // midpoint velocity 700 maps to 74 BPM = 74 / 60 cycles per second
-    mockStrudelEvaluate.mockClear();
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining(`setcps(${74 / 60})`));
+      const initialCode = mockStrudelEvaluate.mock.calls[0][0];
+      expect(initialCode).toContain('.scale("D:minor")');
+      expect(initialCode).toContain('note("0 2 4 7 5 4 2 0")');
+      expect(initialCode).toContain('note("0 0 5 3")');
 
-    // upper clamp at velocity >= 1000 maps to 84 BPM
-    mockStrudelEvaluate.mockClear();
-    state.velocity = 1200;
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining(`setcps(${84 / 60})`));
+      // midpoint velocity 700 maps to 74 BPM = 74 / 60 cycles per second
+      mockStrudelEvaluate.mockClear();
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${74 / 60})`),
+      );
 
-    // lower clamp at velocity <= 400 maps to 64 BPM
-    mockStrudelEvaluate.mockClear();
-    state.velocity = 200;
-    frameCallback!();
-    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining(`setcps(${64 / 60})`));
+      // upper clamp at velocity >= 1000 maps to 84 BPM
+      mockStrudelEvaluate.mockClear();
+      currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
+      state.velocity = 1200;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${84 / 60})`),
+      );
+
+      // lower clamp at velocity <= 400 maps to 64 BPM
+      mockStrudelEvaluate.mockClear();
+      currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
+      state.velocity = 200;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(`setcps(${64 / 60})`),
+      );
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('uses C dorian polyrhythmic arrangement for custom difficulty', async () => {
@@ -676,6 +721,54 @@ describe('useProceduralMusic', () => {
       expect(mockWebaudioOutput).toHaveBeenCalledWith(sampleHap, 1.25, 1.0);
     } finally {
       removeListener();
+    }
+  });
+
+  it('configures Strudel scheduler latency cushion during initialization', async () => {
+    await music.init();
+    expect(mockStrudelScheduler.latency).toBe(AUDIO_CONFIG.MUSIC.SCHEDULER_LATENCY_SECONDS);
+  });
+
+  it('throttles rapid tempo updates inside UPDATE_INTERVAL_MS', async () => {
+    let currentTimestampMs = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => currentTimestampMs);
+
+    try {
+      let frameCallback: (() => void) | null = null;
+      vi.mocked(useFrame).mockImplementation((callback) => {
+        frameCallback = () => callback({} as never, 0.016);
+        return null;
+      });
+
+      const state = createState({ velocity: 700 });
+      vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+        selector(state),
+      );
+      vi.mocked(useGameStore.getState).mockReturnValue(state);
+
+      renderHook(() => useProceduralMusic());
+
+      await waitFor(() => {
+        expect(mockInitStrudel).toHaveBeenCalled();
+        expect(mockStrudelEvaluate).toHaveBeenCalled();
+      });
+
+      mockStrudelEvaluate.mockClear();
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledTimes(1);
+
+      // update inside throttle interval must be skipped
+      currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS - 1;
+      state.velocity = 1200;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledTimes(1);
+
+      // update once throttle interval elapses must run
+      currentTimestampMs += 1;
+      frameCallback!();
+      expect(mockStrudelEvaluate).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
     }
   });
 });

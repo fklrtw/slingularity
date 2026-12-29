@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Vector3 } from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import packageJson from '../../../package.json' with { type: 'json' };
 import type { DifficultyPreset } from '../../difficulty.config';
 import type { SystemRefData } from '../../entities/solar-system';
 import { type GameState, useGameStore } from '../../store';
@@ -125,6 +126,66 @@ describe('Hud component', () => {
     expect(screen.getByText(TEXT_HUD_SUN_EXPANSION, { exact: false })).toBeTruthy();
   });
 
+  it('should organize cockpit telemetry into exactly four instrument bays', () => {
+    const { container } = render(<Hud systemRef={mockSystemRef} />);
+    const instrumentBays = container.querySelectorAll('.hud-cockpit-bar .hud-instrument-bay');
+    expect(instrumentBays.length).toBe(4);
+
+    // bay 1: level, planets, and difficulty
+    expect(instrumentBays[0]?.textContent).toContain(TEXT_HUD_LEVEL);
+    expect(instrumentBays[0]?.textContent).toContain('Planets');
+    expect(instrumentBays[0]?.textContent).toContain(TEXT_HUD_DIFFICULTY);
+
+    // bay 2: score and distance
+    expect(instrumentBays[1]?.textContent).toContain(TEXT_HUD_SCORE);
+    expect(instrumentBays[1]?.textContent).toContain(TEXT_HUD_DISTANCE);
+
+    // bay 3: velocity
+    expect(instrumentBays[2]?.textContent).toContain(TEXT_HUD_VELOCITY);
+
+    // bay 4: sun expansion
+    expect(instrumentBays[3]?.textContent).toContain(TEXT_HUD_SUN_EXPANSION);
+  });
+
+  it('should place the Demo badge outside the cockpit bar and above the disclaimer', () => {
+    const state = {
+      ...defaultState,
+      settings: {
+        ...defaultState.settings,
+        demoPlayer: { ...defaultState.settings.demoPlayer, enabled: true },
+      },
+    } as unknown as GameState;
+    vi.mocked(useGameStore).mockImplementation((selector: (currentState: GameState) => unknown) =>
+      selector(state),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(state);
+
+    const { container } = render(<Hud systemRef={mockSystemRef} />);
+    expect(container.querySelector('.hud-cockpit-bar .hud-demo-badge')).toBeNull();
+
+    const bottomRightContainer = container.querySelector('.hud-bottom-right');
+    const demoBadge = bottomRightContainer?.querySelector('.hud-demo-badge');
+    const disclaimer = bottomRightContainer?.querySelector('.hud-disclaimer');
+    expect(demoBadge).toBeTruthy();
+    expect(disclaimer).toBeTruthy();
+    expect(
+      Boolean(
+        demoBadge &&
+          disclaimer &&
+          demoBadge.compareDocumentPosition(disclaimer) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+  });
+
+  it('should stack bottom-left action buttons with home, settings, and restart at the bottom', () => {
+    const { container } = render(<Hud systemRef={mockSystemRef} />);
+    const controlButtons = container.querySelectorAll('.hud-controls-container button');
+    expect(controlButtons.length).toBe(3);
+    expect(controlButtons[0]?.getAttribute('title')).toBe(TEXT_RETURN_TO_START_HINT);
+    expect(controlButtons[1]?.getAttribute('title')).toBe('Settings');
+    expect(controlButtons[2]?.getAttribute('title')).toBe(TEXT_RESTART_HINT);
+  });
+
   it('should render the velocity arc linear gradient with four color stops', () => {
     const { container } = render(<Hud systemRef={mockSystemRef} />);
     const gradientElement = container.querySelector('#hud-velocity-gradient');
@@ -135,6 +196,57 @@ describe('Hud component', () => {
     expect(stopElements?.[1]?.getAttribute('offset')).toBe('33%');
     expect(stopElements?.[2]?.getAttribute('offset')).toBe('66%');
     expect(stopElements?.[3]?.getAttribute('offset')).toBe('100%');
+  });
+
+  it('should render planet markers inside the sun expansion gauge and dim annihilated ones', () => {
+    const planetsSystemRef = {
+      current: {
+        ...mockSystemRef.current,
+        planets: [
+          { id: 'sun', isSun: true, position: new Vector3(0, 0, 0) },
+          {
+            id: 'p1',
+            isPlanet: true,
+            position: new Vector3(0, 100, 0),
+            color: 'rgb(51, 102, 255)',
+          },
+          {
+            id: 'p2',
+            isPlanet: true,
+            position: new Vector3(0, 250, 0),
+            color: 'rgb(255, 153, 51)',
+          },
+        ],
+      },
+    } as unknown as React.RefObject<SystemRefData>;
+
+    const state = {
+      ...defaultState,
+      lastPlanetDist: 500,
+      annihilatedPlanets: new Set([1]),
+    } as unknown as GameState;
+    vi.mocked(useGameStore).mockImplementation((selector: (currentState: GameState) => unknown) =>
+      selector(state),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(state);
+
+    vi.spyOn(window, 'requestAnimationFrame')
+      .mockImplementationOnce((callback: FrameRequestCallback) => {
+        callback(0);
+        return 0;
+      })
+      .mockImplementation(() => 0);
+
+    const { container } = render(<Hud systemRef={planetsSystemRef} />);
+    const markersContainer = container.querySelector('.hud-sun-gauge-track .hud-planet-markers');
+    expect(markersContainer).toBeTruthy();
+
+    const markerElements = markersContainer?.querySelectorAll<HTMLDivElement>('.hud-planet-marker');
+    expect(markerElements?.length).toBe(2);
+    expect(markerElements?.[0]?.style.left).toBe('20%');
+    expect(markerElements?.[0]?.classList.contains('hud-planet-marker--annihilated')).toBe(true);
+    expect(markerElements?.[1]?.style.left).toBe('50%');
+    expect(markerElements?.[1]?.classList.contains('hud-planet-marker--annihilated')).toBe(false);
   });
 
   it.each([
@@ -364,6 +476,7 @@ describe('Hud component', () => {
           postProcessing: true,
           detailLevel: 'high',
           resolutionScale: 'high',
+          frameRateLimit: 'native',
           antialiasing: 'high',
         },
       } as unknown as GameState;
@@ -380,6 +493,8 @@ describe('Hud component', () => {
           triangles: 120000,
           geometries: 14,
           programs: 9,
+          cpuTimeMs: 3.4,
+          frameTimeMs: 16.7,
         },
       };
 
@@ -392,6 +507,7 @@ describe('Hud component', () => {
       const copiedText = writeTextSpy.mock.calls[0]?.[0] as string;
       expect(copiedText).toContain('Level: 15 (987 planets)');
       expect(copiedText).toContain('FPS: 0');
+      expect(copiedText).toContain('CPU: 3.4ms | Frame: 16.7ms');
       expect(copiedText).toContain('Calls: 2400');
       expect(copiedText).toContain('Triangles: 120000');
       expect(copiedText).toContain('Geometries: 14');
@@ -399,8 +515,15 @@ describe('Hud component', () => {
       expect(copiedText).toContain('shadows=advanced');
       expect(copiedText).toContain('shaders=advanced');
       expect(copiedText).toContain('postProcessing=on');
+      expect(copiedText).toContain('fpsLimit=native');
 
       expect(await screen.findByText(TEXT_HUD_DEBUG_COPIED)).toBeTruthy();
     });
+  });
+
+  it('displays the version from package.json', () => {
+    render(<Hud systemRef={mockSystemRef} />);
+
+    expect(screen.getByText(`v${packageJson.version} | Made with Gemini`)).toBeTruthy();
   });
 });

@@ -16,16 +16,20 @@ export class SFXEngine {
   private cometFilter: BiquadFilterNode | null = null;
   private cometGain: GainNode | null = null;
   private cometSource: AudioBufferSourceNode | null = null;
+  private cometStopTimeout: ReturnType<typeof setTimeout> | null = null;
   private ctx: AudioContext | null = null;
   private dragGain: GainNode | null = null;
   private dragSource: AudioBufferSourceNode | null = null;
+  private dragStopTimeout: ReturnType<typeof setTimeout> | null = null;
   private listeners: ((event: { type: string; label: string }) => void)[] = [];
   private masterGain: GainNode | null = null;
   private mixer: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private sharedWhiteNoiseBuffer: AudioBuffer | null = null;
   private sunFilter: BiquadFilterNode | null = null;
   private sunGain: GainNode | null = null;
   private sunSource: AudioBufferSourceNode | null = null;
+  private sunStopTimeout: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Adds a listener for SFX trigger events.
@@ -64,6 +68,48 @@ export class SFXEngine {
   }
 
   /**
+   * Ensures the reusable white-noise AudioBuffer is allocated once per AudioContext
+   */
+  private ensureSharedWhiteNoiseBuffer(): AudioBuffer | null {
+    if (!this.ctx) {
+      return null;
+    }
+    if (this.sharedWhiteNoiseBuffer) {
+      return this.sharedWhiteNoiseBuffer;
+    }
+    const sampleCount = Math.max(
+      1,
+      Math.floor(this.ctx.sampleRate * AUDIO_CONFIG.SFX.NOISE_BUFFER_DURATION_SECONDS),
+    );
+    const noiseBuffer = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
+    const channelData = noiseBuffer.getChannelData(0);
+    for (let sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++) {
+      channelData[sampleIndex] = Math.random() * 2 - 1;
+    }
+    this.sharedWhiteNoiseBuffer = noiseBuffer;
+    return this.sharedWhiteNoiseBuffer;
+  }
+
+  /**
+   * Smoothly steers an AudioParam on the Web Audio thread without queuing overlapping ramps
+   *
+   * @param audioParam - Target Web Audio parameter to smooth
+   * @param targetValue - Desired steady-state value
+   * @param currentTime - Current AudioContext clock time in seconds
+   */
+  private smoothAudioParam(audioParam: AudioParam, targetValue: number, currentTime: number) {
+    if (typeof audioParam.setTargetAtTime === 'function') {
+      audioParam.setTargetAtTime(
+        targetValue,
+        currentTime,
+        AUDIO_CONFIG.SFX.CONTINUOUS_PARAM_TIME_CONSTANT_SECONDS,
+      );
+      return;
+    }
+    audioParam.linearRampToValueAtTime(targetValue, currentTime + 0.1);
+  }
+
+  /**
    * Initializes the AudioContext and sets up the routing graph.
    */
   init() {
@@ -75,10 +121,18 @@ export class SFXEngine {
       return;
     }
     if (!this.ctx) {
-      this.ctx = new (
+      const AudioContextConstructor =
         window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      )();
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+      // request playback latency hint for larger glitch-resistant audio buffers under heavy load
+      try {
+        this.ctx = new AudioContextConstructor({ latencyHint: 'playback' });
+      } catch {
+        this.ctx = new AudioContextConstructor();
+      }
+
+      this.sharedWhiteNoiseBuffer = null;
 
       this.analyzer = this.ctx.createAnalyser();
       this.analyzer.fftSize = 2048;
@@ -93,6 +147,7 @@ export class SFXEngine {
       this.musicGain = this.ctx.createGain();
       this.musicGain.connect(this.mixer);
     }
+    this.ensureSharedWhiteNoiseBuffer();
     this.resume();
   }
 
@@ -267,28 +322,28 @@ export class SFXEngine {
     if (!this.ctx) {
       return;
     }
-    const t = this.ctx.currentTime;
-    const bufferSize = this.ctx.sampleRate * duration;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    const noiseBuffer = this.ensureSharedWhiteNoiseBuffer();
+    if (!noiseBuffer) {
+      return;
     }
+    const currentTime = this.ctx.currentTime;
     const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = noiseBuffer;
+    source.loop = true;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(freq, t);
-    filter.frequency.exponentialRampToValueAtTime(10, t + duration);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(volume, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    filter.frequency.setValueAtTime(freq, currentTime);
+    filter.frequency.exponentialRampToValueAtTime(10, currentTime + duration);
+    const gainNode = this.ctx.createGain();
+    gainNode.gain.setValueAtTime(volume, currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, currentTime + duration);
     source.connect(filter);
-    filter.connect(g);
+    filter.connect(gainNode);
     if (this.masterGain) {
-      g.connect(this.masterGain);
+      gainNode.connect(this.masterGain);
     }
-    source.start(t);
+    source.start(currentTime);
+    source.stop(currentTime + duration);
   }
 
   /**
@@ -365,28 +420,28 @@ export class SFXEngine {
     if (!this.ctx) {
       return;
     }
-    const t = this.ctx.currentTime;
-    const bufferSize = this.ctx.sampleRate * duration;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
+    const noiseBuffer = this.ensureSharedWhiteNoiseBuffer();
+    if (!noiseBuffer) {
+      return;
     }
+    const currentTime = this.ctx.currentTime;
     const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = noiseBuffer;
+    source.loop = true;
     const filter = this.ctx.createBiquadFilter();
     filter.type = type;
-    filter.frequency.setValueAtTime(freq, t);
-    filter.frequency.exponentialRampToValueAtTime(freq * 0.1, t + duration);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(volume, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    filter.frequency.setValueAtTime(freq, currentTime);
+    filter.frequency.exponentialRampToValueAtTime(freq * 0.1, currentTime + duration);
+    const gainNode = this.ctx.createGain();
+    gainNode.gain.setValueAtTime(volume, currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, currentTime + duration);
     source.connect(filter);
-    filter.connect(g);
+    filter.connect(gainNode);
     if (this.masterGain) {
-      g.connect(this.masterGain);
+      gainNode.connect(this.masterGain);
     }
-    source.start(t);
+    source.start(currentTime);
+    source.stop(currentTime + duration);
   }
 
   /**
@@ -568,34 +623,30 @@ export class SFXEngine {
     const t = this.ctx.currentTime;
 
     const searDuration = 0.3;
-    const searBuffer = this.ctx.createBuffer(
-      1,
-      this.ctx.sampleRate * searDuration,
-      this.ctx.sampleRate,
-    );
-    const searData = searBuffer.getChannelData(0);
-    for (let i = 0; i < searData.length; i++) {
-      searData[i] = Math.random() * 2 - 1;
+    const noiseBuffer = this.ensureSharedWhiteNoiseBuffer();
+    if (noiseBuffer) {
+      const searSource = this.ctx.createBufferSource();
+      searSource.buffer = noiseBuffer;
+      searSource.loop = true;
+      const searFilter = this.ctx.createBiquadFilter();
+      searFilter.type = 'lowpass';
+      searFilter.frequency.setValueAtTime(200, t);
+      searFilter.frequency.exponentialRampToValueAtTime(8000, t + searDuration);
+      const searGain = this.ctx.createGain();
+      searGain.gain.setValueAtTime(0.001, t);
+      searGain.gain.linearRampToValueAtTime(
+        AUDIO_CONFIG.SFX.VOLUMES.SUN_GULP_SEAR,
+        t + searDuration * 0.8,
+      );
+      searGain.gain.exponentialRampToValueAtTime(0.001, t + searDuration);
+      searSource.connect(searFilter);
+      searFilter.connect(searGain);
+      if (this.masterGain) {
+        searGain.connect(this.masterGain);
+      }
+      searSource.start(t);
+      searSource.stop(t + searDuration);
     }
-    const searSource = this.ctx.createBufferSource();
-    searSource.buffer = searBuffer;
-    const searFilter = this.ctx.createBiquadFilter();
-    searFilter.type = 'lowpass';
-    searFilter.frequency.setValueAtTime(200, t);
-    searFilter.frequency.exponentialRampToValueAtTime(8000, t + searDuration);
-    const searGain = this.ctx.createGain();
-    searGain.gain.setValueAtTime(0.001, t);
-    searGain.gain.linearRampToValueAtTime(
-      AUDIO_CONFIG.SFX.VOLUMES.SUN_GULP_SEAR,
-      t + searDuration * 0.8,
-    );
-    searGain.gain.exponentialRampToValueAtTime(0.001, t + searDuration);
-    searSource.connect(searFilter);
-    searFilter.connect(searGain);
-    if (this.masterGain) {
-      searGain.connect(this.masterGain);
-    }
-    searSource.start(t);
 
     const pingOsc = this.ctx.createOscillator();
     const pingGain = this.ctx.createGain();
@@ -711,17 +762,21 @@ export class SFXEngine {
     if (!this.ctx) {
       return;
     }
+    if (isDragging && this.dragStopTimeout) {
+      // cancel pending teardown so rapid toggles or slow frames keep the active source alive
+      clearTimeout(this.dragStopTimeout);
+      this.dragStopTimeout = null;
+    }
+
     if (isDragging && !this.dragSource) {
-      this.notify('drag', 'DRAG');
-      const bufferSize = this.ctx.sampleRate * 2;
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
+      const noiseBuffer = this.ensureSharedWhiteNoiseBuffer();
+      if (!noiseBuffer) {
+        return;
       }
+      this.notify('drag', 'DRAG');
 
       this.dragSource = this.ctx.createBufferSource();
-      this.dragSource.buffer = buffer;
+      this.dragSource.buffer = noiseBuffer;
       this.dragSource.loop = true;
 
       const filter = this.ctx.createBiquadFilter();
@@ -742,22 +797,23 @@ export class SFXEngine {
     if (this.dragGain) {
       const targetGain = isDragging
         ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.DRAG_MAX, intensity * AUDIO_CONFIG.SFX.VOLUMES.DRAG_MAX)
-        : 0.001;
-      this.dragGain.gain.linearRampToValueAtTime(targetGain, this.ctx.currentTime + 0.1);
+        : 0.0001;
+      this.smoothAudioParam(this.dragGain.gain, targetGain, this.ctx.currentTime);
     }
 
-    if (!isDragging && this.dragSource && this.dragGain) {
-      const src = this.dragSource;
-      this.dragSource = null;
-      this.dragGain = null;
-      setTimeout(() => {
+    if (!isDragging && this.dragSource && !this.dragStopTimeout) {
+      this.dragStopTimeout = setTimeout(() => {
+        const sourceToStop = this.dragSource;
+        this.dragSource = null;
+        this.dragGain = null;
+        this.dragStopTimeout = null;
         try {
-          src.stop();
-          src.disconnect();
+          sourceToStop?.stop();
+          sourceToStop?.disconnect();
         } catch {
-          // Ignore
+          // ignore already-stopped node errors
         }
-      }, 150);
+      }, AUDIO_CONFIG.SFX.CONTINUOUS_STOP_DELAY_MS);
     }
   }
 
@@ -770,17 +826,21 @@ export class SFXEngine {
     if (!this.ctx) {
       return;
     }
+    if (isActive && this.cometStopTimeout) {
+      // cancel pending teardown so rapid toggles or slow frames keep the active source alive
+      clearTimeout(this.cometStopTimeout);
+      this.cometStopTimeout = null;
+    }
+
     if (isActive && !this.cometSource) {
-      this.notify('comet', 'COMET PROX');
-      const bufferSize = this.ctx.sampleRate * 2;
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
+      const noiseBuffer = this.ensureSharedWhiteNoiseBuffer();
+      if (!noiseBuffer) {
+        return;
       }
+      this.notify('comet', 'COMET PROX');
 
       this.cometSource = this.ctx.createBufferSource();
-      this.cometSource.buffer = buffer;
+      this.cometSource.buffer = noiseBuffer;
       this.cometSource.loop = true;
 
       this.cometFilter = this.ctx.createBiquadFilter();
@@ -804,26 +864,27 @@ export class SFXEngine {
 
       const targetGain = isActive
         ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.COMET_PROXIMITY_MAX, rawIntensity)
-        : 0.001;
-      this.cometGain.gain.linearRampToValueAtTime(targetGain, this.ctx.currentTime + 0.1);
+        : 0.0001;
+      this.smoothAudioParam(this.cometGain.gain, targetGain, this.ctx.currentTime);
 
       const targetFreq = isActive ? Math.min(3000, 400 + rawIntensity * 3000) : 400;
-      this.cometFilter.frequency.linearRampToValueAtTime(targetFreq, this.ctx.currentTime + 0.1);
+      this.smoothAudioParam(this.cometFilter.frequency, targetFreq, this.ctx.currentTime);
     }
 
-    if (!isActive && this.cometSource && this.cometGain) {
-      const src = this.cometSource;
-      this.cometSource = null;
-      this.cometGain = null;
-      this.cometFilter = null;
-      setTimeout(() => {
+    if (!isActive && this.cometSource && !this.cometStopTimeout) {
+      this.cometStopTimeout = setTimeout(() => {
+        const sourceToStop = this.cometSource;
+        this.cometSource = null;
+        this.cometGain = null;
+        this.cometFilter = null;
+        this.cometStopTimeout = null;
         try {
-          src.stop();
-          src.disconnect();
+          sourceToStop?.stop();
+          sourceToStop?.disconnect();
         } catch {
-          // Ignore
+          // ignore already-stopped node errors
         }
-      }, 150);
+      }, AUDIO_CONFIG.SFX.CONTINUOUS_STOP_DELAY_MS);
     }
   }
 
@@ -836,17 +897,21 @@ export class SFXEngine {
     if (!this.ctx) {
       return;
     }
+    if (isActive && this.sunStopTimeout) {
+      // cancel pending teardown so rapid toggles or slow frames keep the active source alive
+      clearTimeout(this.sunStopTimeout);
+      this.sunStopTimeout = null;
+    }
+
     if (isActive && !this.sunSource) {
-      this.notify('sun', 'SUN PROX');
-      const bufferSize = this.ctx.sampleRate * 2;
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
+      const noiseBuffer = this.ensureSharedWhiteNoiseBuffer();
+      if (!noiseBuffer) {
+        return;
       }
+      this.notify('sun', 'SUN PROX');
 
       this.sunSource = this.ctx.createBufferSource();
-      this.sunSource.buffer = buffer;
+      this.sunSource.buffer = noiseBuffer;
       this.sunSource.loop = true;
 
       this.sunFilter = this.ctx.createBiquadFilter();
@@ -868,26 +933,27 @@ export class SFXEngine {
         AUDIO_CONFIG.SFX.VOLUMES.SUN_PROXIMITY_FACTOR / (distance * distance + 1);
       const targetGain = isActive
         ? Math.min(AUDIO_CONFIG.SFX.VOLUMES.SUN_PROXIMITY_MAX * 0.5, rawIntensity * 0.2)
-        : 0.001;
-      this.sunGain.gain.linearRampToValueAtTime(targetGain, this.ctx.currentTime + 0.1);
+        : 0.0001;
+      this.smoothAudioParam(this.sunGain.gain, targetGain, this.ctx.currentTime);
 
       const targetFreq = isActive ? Math.min(500, 60 + rawIntensity * 200) : 60;
-      this.sunFilter.frequency.linearRampToValueAtTime(targetFreq, this.ctx.currentTime + 0.1);
+      this.smoothAudioParam(this.sunFilter.frequency, targetFreq, this.ctx.currentTime);
     }
 
-    if (!isActive && this.sunSource && this.sunGain) {
-      const src = this.sunSource;
-      this.sunSource = null;
-      this.sunGain = null;
-      this.sunFilter = null;
-      setTimeout(() => {
+    if (!isActive && this.sunSource && !this.sunStopTimeout) {
+      this.sunStopTimeout = setTimeout(() => {
+        const sourceToStop = this.sunSource;
+        this.sunSource = null;
+        this.sunGain = null;
+        this.sunFilter = null;
+        this.sunStopTimeout = null;
         try {
-          src.stop();
-          src.disconnect();
+          sourceToStop?.stop();
+          sourceToStop?.disconnect();
         } catch {
-          // Ignore
+          // ignore already-stopped node errors
         }
-      }, 150);
+      }, AUDIO_CONFIG.SFX.CONTINUOUS_STOP_DELAY_MS);
     }
   }
 }

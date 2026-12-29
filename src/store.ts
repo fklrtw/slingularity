@@ -104,6 +104,11 @@ export interface LaserEvent {
   timestamp: number;
 }
 
+/**
+ * Supported rendering frame rate cap modes
+ */
+export type FrameRateLimit = 30 | 60 | 'native';
+
 export type SunStatus =
   'normal' | 'supernova_expanding' | 'supernova_flash' | 'collapsing' | 'remnant';
 
@@ -201,6 +206,7 @@ export interface GameState {
     antialiasing: 'low' | 'medium' | 'high';
     autoPerformance: boolean;
     resolutionScale: 'low' | 'medium' | 'high';
+    frameRateLimit: FrameRateLimit;
     postProcessing: boolean;
     cameraMode: 'heliocentric' | 'aligned' | 'ship';
     sfxEnabled: boolean;
@@ -840,6 +846,7 @@ export const useGameStore = create<GameState>()(
         antialiasing: 'high',
         autoPerformance: true,
         resolutionScale: 'high',
+        frameRateLimit: 'native',
         postProcessing: true,
         cameraMode: 'heliocentric',
         sfxEnabled: true,
@@ -1162,8 +1169,14 @@ export const useGameStore = create<GameState>()(
           const params: DifficultyParameters = state.settings?.difficultyParams ?? {
             ...(preset === 'custom' ? DIFFICULTY_PRESETS.easy : DIFFICULTY_PRESETS[preset]),
           };
+          const rawFrameRateLimit = state.settings?.frameRateLimit;
+          const frameRateLimit: FrameRateLimit =
+            rawFrameRateLimit === 30 || rawFrameRateLimit === 60 || rawFrameRateLimit === 'native'
+              ? rawFrameRateLimit
+              : 'native';
           state.settings = {
             ...state.settings,
+            frameRateLimit,
             difficultyPreset: preset,
             difficultyParams: params,
             demoPlayer: {

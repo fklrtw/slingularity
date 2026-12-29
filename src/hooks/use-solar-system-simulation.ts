@@ -208,6 +208,8 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
           sunPos,
           SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
           tickAnnihilatedPlanets.has(i),
+          planets,
+          tickAnnihilatedPlanets,
         );
       }
 

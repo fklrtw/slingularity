@@ -4,7 +4,7 @@
  */
 import { useFrame } from '@react-three/fiber';
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { type Camera, Vector3 } from 'three';
 import type { DifficultyParameters } from '../difficulty.config';
 import type { SystemRefData } from '../entities/solar-system';
@@ -427,13 +427,9 @@ export function useDemoPlayer({
     return undefined;
   }, [demoPlayerEnabled, autoAdvanceEnabled, levelFinished, gameOver, startNextLevel, resetGame]);
 
-  // register exact integer-tick release trigger invoked by useSolarSystemSimulation before each fixed tick
-  useEffect(() => {
-    const systemData = systemRef.current;
-    if (!systemData) {
-      return undefined;
-    }
-    const handleBeforePhysicsTick = (nextTick: number) => {
+  // exact integer-tick release trigger invoked by useSolarSystemSimulation before each fixed tick
+  const handleBeforePhysicsTick = useCallback(
+    (nextTick: number) => {
       const storeState = useGameStore.getState();
       if (!storeState.settings.demoPlayer.enabled || storeState.isStarting) {
         return;
@@ -496,15 +492,26 @@ export function useDemoPlayer({
       plan.hasReleased = true;
       releaseAtTickRef.current = Infinity;
       storeState.annihilateNextPlanet();
-    };
+    },
+    [positionRef, systemRef, velocityRef],
+  );
 
+  // register exact integer-tick release trigger on systemRef with ownership-checked cleanup
+  useEffect(() => {
+    const systemData = systemRef.current;
+    if (!systemData) {
+      return undefined;
+    }
     systemData.onBeforePhysicsTick = handleBeforePhysicsTick;
     return () => {
-      if (systemRef.current) {
+      if (systemData.onBeforePhysicsTick === handleBeforePhysicsTick) {
+        systemData.onBeforePhysicsTick = null;
+      }
+      if (systemRef.current?.onBeforePhysicsTick === handleBeforePhysicsTick) {
         systemRef.current.onBeforePhysicsTick = null;
       }
     };
-  }, [positionRef, systemRef, velocityRef]);
+  }, [handleBeforePhysicsTick, systemRef]);
 
   useFrame((frameState, delta) => {
     if (!systemRef.current || systemRef.current.counter !== resetCounter) {
@@ -514,6 +521,10 @@ export function useDemoPlayer({
     const plan = planRef.current;
     if (systemRef.current.demoPlan !== plan) {
       systemRef.current.demoPlan = plan;
+    }
+    // re-attach lockstep release trigger if systemRef.current was replaced after mount
+    if (systemRef.current.onBeforePhysicsTick !== handleBeforePhysicsTick) {
+      systemRef.current.onBeforePhysicsTick = handleBeforePhysicsTick;
     }
 
     const storeState = useGameStore.getState();

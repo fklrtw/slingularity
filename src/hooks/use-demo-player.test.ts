@@ -689,4 +689,161 @@ describe('useDemoPlayer', () => {
     expect(planetSnapshot).toHaveProperty('currentAngle');
     expect(planetSnapshot).toHaveProperty('isInterstellar');
   });
+
+  it('re-attaches onBeforePhysicsTick after systemRef.current is replaced and triggers release', () => {
+    const annihilateNextPlanetSpy = vi.spyOn(useGameStore.getState(), 'annihilateNextPlanet');
+    const workerHolder: {
+      instance: {
+        onmessage: ((event: MessageEvent<DemoWorkerPlanResponse>) => void) | null;
+        postMessage: ReturnType<typeof vi.fn>;
+        terminate: ReturnType<typeof vi.fn>;
+      } | null;
+    } = { instance: null };
+
+    class MockWorker {
+      onmessage: ((event: MessageEvent<DemoWorkerPlanResponse>) => void) | null = null;
+      postMessage = vi.fn();
+      terminate = vi.fn();
+      constructor() {
+        workerHolder.instance = this;
+      }
+    }
+
+    vi.stubGlobal('Worker', MockWorker);
+    useGameStore.setState({
+      isStarting: false,
+      isLoadingLevel: false,
+      isFinishing: false,
+      isDying: false,
+      settingsMenuOpen: false,
+      privacyMenuOpen: false,
+      creditsMenuOpen: false,
+      totalPlanets: 2,
+      annihilatedPlanets: new Set(),
+      orbitingPlanetIndex: 1,
+      annihilateNextPlanet: annihilateNextPlanetSpy,
+      settings: {
+        ...useGameStore.getState().settings,
+        demoPlayer: { ...DEMO_PLAYER_DEFAULT_SETTINGS, enabled: true, autoAdvance: true },
+      },
+    });
+
+    // simulate mounting with resetCounter 1 while systemRef.current still points to the stale counter 0 object
+    const props = createMockProps();
+    const staleSystemData = props.systemRef.current;
+    props.resetCounter = 1;
+
+    const frameCallbacks: Array<(state: unknown, delta: number) => void> = [];
+    vi.mocked(useFrame).mockImplementation((callback) => {
+      frameCallbacks.push(callback as (state: unknown, delta: number) => void);
+      return null;
+    });
+
+    renderHook(() => useDemoPlayer(props));
+    expect(typeof staleSystemData.onBeforePhysicsTick).toBe('function');
+
+    // simulate App useEffect replacing systemRef.current with the fresh counter 1 system data
+    const freshSystemData: SystemRefData = {
+      planets: [
+        {
+          id: 'sun',
+          position: new Vector3(0, 0, 0),
+          velocity: new Vector3(0, 0, 0),
+          mass: 20000,
+          radius: 15,
+          atmosphereRadius: 15,
+          crashRadius: 15,
+          isSun: true,
+        },
+        {
+          id: 'p1',
+          position: new Vector3(0, 120, 0),
+          velocity: new Vector3(-30, 0, 0),
+          mass: 2600,
+          radius: 6,
+          atmosphereRadius: 30,
+          crashRadius: 6.5,
+          isPlanet: true,
+        },
+        {
+          id: 'p2',
+          position: new Vector3(0, 220, 0),
+          velocity: new Vector3(-55, 0, 0),
+          mass: 3000,
+          radius: 5,
+          atmosphereRadius: 30,
+          crashRadius: 5.5,
+          isPlanet: true,
+        },
+      ],
+      portalDist: 100,
+      portalPosition: new Vector3(0, 300, 0),
+      shipParams: { pos: new Vector3(25, 120, 0), vel: new Vector3(0, -400, 0), dir: -1 },
+      counter: 1,
+      physicsTick: 0,
+      isFixedTimestepDriven: true,
+      onBeforePhysicsTick: null,
+    };
+    props.systemRef.current = freshSystemData;
+    props.positionRef.current.set(25, 120, 0);
+    props.velocityRef.current.set(0, -400, 0);
+
+    const frameState = {
+      camera: {
+        matrixWorldInverse: { elements: [] },
+        projectionMatrix: { elements: [] },
+      },
+    };
+
+    // running a frame re-attaches onBeforePhysicsTick onto the fresh system data
+    frameCallbacks[0](frameState, 0.016);
+    expect(typeof freshSystemData.onBeforePhysicsTick).toBe('function');
+
+    const activeWorker = workerHolder.instance;
+    const initialRequest = activeWorker?.postMessage.mock.calls[0][0];
+    activeWorker?.onmessage?.({
+      data: {
+        requestId: initialRequest.requestId,
+        isRefine: false,
+        resetCounter: 1,
+        sourcePlanetIndex: 1,
+        targetType: 'planet',
+        targetPlanetIndex: 2,
+        skippedPlanetCount: 0,
+        usedCometSlingshot: false,
+        chainReachesPortal: false,
+        chainDepth: 1,
+        styleTag: 'direct',
+        holdRelease: false,
+        releaseDelay: 0.005,
+        releaseTickOffset: 2,
+        releasePositionX: 0,
+        releasePositionY: 0,
+        releaseVelocityX: 0,
+        releaseVelocityY: 0,
+        targetPositionX: 0,
+        targetPositionY: 0,
+        trajectoryPointCount: 0,
+        trajectoryBuffer: new Float32Array(0),
+      },
+    } as MessageEvent<DemoWorkerPlanResponse>);
+
+    // invoking the re-attached callback at the planned tick (0 + 2 + 1 = 3) releases the planet
+    freshSystemData.onBeforePhysicsTick?.(2);
+    expect(annihilateNextPlanetSpy).not.toHaveBeenCalled();
+    freshSystemData.onBeforePhysicsTick?.(3);
+    expect(annihilateNextPlanetSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not clear a newer onBeforePhysicsTick callback when an older instance unmounts', () => {
+    const props = createMockProps();
+    const { unmount } = renderHook(() => useDemoPlayer(props));
+
+    const newerCallback = vi.fn();
+    props.systemRef.current.onBeforePhysicsTick = newerCallback;
+
+    unmount();
+
+    expect(props.systemRef.current.onBeforePhysicsTick).toBe(newerCallback);
+  });
 });

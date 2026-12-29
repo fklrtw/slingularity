@@ -70,15 +70,25 @@ export const AUDIO_CONFIG = {
         MAX_BPM: 80,
       },
     } satisfies Record<DifficultyPreset, MusicPresetConfig>,
+    // lookahead buffer keeping strudel scheduling resilient during main-thread frame spikes
+    SCHEDULER_LATENCY_SECONDS: 0.25,
     TEMPO: {
       MIN_VELOCITY: 400,
       MAX_VELOCITY: 1000,
       MIN_BPM: 60,
       MAX_BPM: 80,
       CPS_CHANGE_THRESHOLD: 0.02,
+      // minimum interval between velocity-mapped tempo updates to avoid spamming scheduler checkpoints
+      UPDATE_INTERVAL_MS: 200,
     },
   },
   SFX: {
+    // duration of the single pre-allocated shared white-noise buffer
+    NOISE_BUFFER_DURATION_SECONDS: 2,
+    // exponential smoothing time constant for continuous proximity and drag parameters
+    CONTINUOUS_PARAM_TIME_CONSTANT_SECONDS: 0.05,
+    // delay before stopping faded-out continuous noise sources
+    CONTINUOUS_STOP_DELAY_MS: 200,
     VOLUMES: {
       LASER: 0.4,
       CRASH_SNAP: 1.5,

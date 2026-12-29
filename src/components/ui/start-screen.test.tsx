@@ -85,6 +85,7 @@ describe('StartScreen component', () => {
       detailLevel: 'high',
       antialiasing: 'high',
       resolutionScale: 'high',
+      frameRateLimit: 'native',
       postProcessing: true,
     });
     useGameStore.setState({ gameStarted: false, gameOver: false });
@@ -102,11 +103,13 @@ describe('StartScreen component', () => {
     expect(lowButton.getAttribute('data-active')).toBe('true');
     expect(mediumButton.getAttribute('data-active')).toBe('false');
     expect(highButton.getAttribute('data-active')).toBe('false');
+    expect(useGameStore.getState().settings.frameRateLimit).toBe(30);
 
     fireEvent.click(mediumButton);
     expect(mediumButton.getAttribute('data-active')).toBe('true');
     expect(lowButton.getAttribute('data-active')).toBe('false');
     expect(highButton.getAttribute('data-active')).toBe('false');
+    expect(useGameStore.getState().settings.frameRateLimit).toBe(60);
   });
 
   it('should start Demo Mode when clicking the dedicated Watch demo button', () => {

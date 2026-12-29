@@ -229,6 +229,8 @@ function runRealisticHeadlessLevel(
         sunPosition,
         SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
         annihilatedPlanets.has(bodyIndex),
+        bodies,
+        annihilatedPlanets,
       );
     }
 

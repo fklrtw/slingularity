@@ -22,7 +22,6 @@ import {
   SOLAR_SYSTEM_COMET_ECCENTRICITY_MAX,
   SOLAR_SYSTEM_COMET_ECCENTRICITY_MIN,
   SOLAR_SYSTEM_COMET_MIN_PERIAPSIS,
-  SOLAR_SYSTEM_COMET_OMEGA,
   SOLAR_SYSTEM_COMET_SEMI_MAJOR_AXIS_BIAS_EXPONENT,
   SOLAR_SYSTEM_FIRST_PLANET_SIZE,
   SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT,
@@ -46,6 +45,7 @@ import {
 import { PHYSICS_SUN_MASS, SUN_CORE_SIZE } from '../entities/sun.config';
 import {
   configureInterstellarCometPass,
+  getCometEllipticalInitialState,
   getPlanetOrbitState,
 } from '../physics/solar-system-physics';
 import { useGameStore } from '../store';
@@ -313,7 +313,7 @@ export function useSolarSystemFactory(level: number, resetCounter: number): Syst
 
       const position = new Vector3();
       const velocity = new Vector3();
-      getPlanetOrbitState(
+      getCometEllipticalInitialState(
         initialAngle,
         semiMajorAxis,
         semiMinorAxis,
@@ -321,8 +321,9 @@ export function useSolarSystemFactory(level: number, resetCounter: number): Syst
         APP_SUN_POS,
         position,
         velocity,
-        SOLAR_SYSTEM_COMET_OMEGA * orbitDirection,
+        orbitDirection,
         orbitRotation,
+        PHYSICS_SUN_MASS,
       );
 
       p.push({
@@ -381,7 +382,7 @@ export function useSolarSystemFactory(level: number, resetCounter: number): Syst
         interstellarSeed: level * 100000 + resetCounter * 997 + interstellarIndex * 131 + 17,
         interstellarSystemRadius: currentDist,
       };
-      configureInterstellarCometPass(interstellarComet, APP_SUN_POS, 0);
+      configureInterstellarCometPass(interstellarComet, APP_SUN_POS, 0, PHYSICS_SUN_MASS);
       p.push(interstellarComet);
     }
 

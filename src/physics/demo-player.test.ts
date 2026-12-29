@@ -471,10 +471,16 @@ describe('planDemoPlayerRelease', () => {
       const cometAngle = Math.PI / 2 + cometAngleGap;
       comet.semiMajorAxis = 90;
       comet.semiMinorAxis = 90;
-      // retrograde orbit so the Comet closes on the planet at the sum of both angular speeds
+      // retrograde circular vis-viva velocity so the Comet stays at radius 90 and impacts the planet
+      const circularSpeed = Math.sqrt((800 * 20000) / 90);
       comet.orbitDirection = -1;
       comet.currentAngle = cometAngle;
       comet.position.set(Math.cos(cometAngle) * 90, Math.sin(cometAngle) * 90, 0);
+      comet.velocity.set(
+        Math.sin(cometAngle) * circularSpeed,
+        -Math.cos(cometAngle) * circularSpeed,
+        0,
+      );
       bodies.push(comet);
     }
     const startRadius = planetOne.atmosphereRadius * 0.92;
@@ -541,6 +547,11 @@ describe('planDemoPlayerRelease', () => {
     comet.orbitDirection = -1;
     comet.currentAngle = cometAngle;
     comet.position.set(Math.cos(cometAngle) * 90, Math.sin(cometAngle) * 90, 0);
+    comet.velocity.set(
+      Math.sin(cometAngle) * 90 * SOLAR_SYSTEM_COMET_OMEGA,
+      -Math.cos(cometAngle) * 90 * SOLAR_SYSTEM_COMET_OMEGA,
+      0,
+    );
 
     const startRadius = planetOne.atmosphereRadius * 0.92;
     const impactTime =
@@ -3507,8 +3518,9 @@ describe('Demo Player #debug trace regressions', () => {
         dormant: false,
         positionX: -629.23,
         positionY: -296.98,
-        velocityX: 1150.9,
-        velocityY: 1310.25,
+        // Newtonian vis-viva velocity on the same ellipse (replaces old analytical omega=2.0 speed > 1000)
+        velocityX: 110.6,
+        velocityY: 125.9,
         radius: 2.5,
         atmosphereRadius: 5,
         crashRadius: 3,
@@ -3583,7 +3595,8 @@ describe('Demo Player #debug trace regressions', () => {
     });
 
     expect(plan.active).toBe(true);
-    expect(plan.targetPlanetIndex).not.toBe(6);
+    // under Newtonian Comet gravity, p6 is only acceptable if it has a verified multi-hop continuation (not a dead end)
+    expect(plan.targetPlanetIndex !== 6 || plan.chainDepth >= 2).toBe(true);
   });
 
   it('avoids committing to a zero-lead-time p6 release from p5 on level 5 Hard (reset counter 4)', () => {

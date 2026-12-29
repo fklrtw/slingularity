@@ -97,6 +97,7 @@
   --hud-panel-divider: rgba(0, 255, 255, 0.25);
   --hud-tick-color: rgba(0, 255, 255, 0.45);
   --hud-sun-tick-color: rgba(255, 170, 0, 0.5);
+  --hud-planet-marker-border: rgba(4, 14, 22, 0.85);
   --hud-difficulty-easy: rgba(51, 221, 102, 1);
   --hud-difficulty-easy-bg: rgba(51, 221, 102, 0.16);
   --hud-difficulty-normal: rgba(0, 255, 255, 1);

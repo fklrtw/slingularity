@@ -296,6 +296,8 @@ describe('useHudEffects', () => {
         triangles: 56789,
         geometries: 12,
         programs: 8,
+        cpuTimeMs: 3.4,
+        frameTimeMs: 16.7,
       },
     };
 
@@ -316,6 +318,7 @@ describe('useHudEffects', () => {
     animationFrameCallback(performance.now());
 
     const debugHtml = domRefs.debugRef.current.innerHTML;
+    expect(debugHtml).toContain('CPU: 3.4ms | Frame: 16.7ms');
     expect(debugHtml).toContain('Calls: 1234');
     expect(debugHtml).toContain('Triangles: 56789');
     expect(debugHtml).toContain('Geometries: 12');
@@ -341,7 +344,14 @@ describe('useHudEffects', () => {
     renderHook(() =>
       useHudEffects({
         renderStatsRef: {
-          current: { calls: 99, triangles: 999, geometries: 5, programs: 2 },
+          current: {
+            calls: 99,
+            triangles: 999,
+            geometries: 5,
+            programs: 2,
+            cpuTimeMs: 0,
+            frameTimeMs: 0,
+          },
         },
         scoreColorScale,
         sunColorScale,
@@ -391,6 +401,8 @@ describe('useHudEffects', () => {
         triangles: 1000,
         geometries: 10,
         programs: 5,
+        cpuTimeMs: 0,
+        frameTimeMs: 0,
       },
     };
 
@@ -594,5 +606,270 @@ describe('useHudEffects', () => {
     spaceshipScreenPositionRef.current.visible = false;
     animationFrameCallback(performance.now() + 48);
     expect(cockpitBarElement.style.opacity).toBe('1');
+  });
+
+  describe('planet markers on the sun expansion gauge', () => {
+    it('should create markers only for planets with their color and distance percentage', () => {
+      vi.mocked(useGameStore.getState).mockReturnValue({
+        score: new BigNumber(100),
+        distanceTraveled: 0,
+        sunRadius: 10,
+        lastPlanetDist: 200,
+        distToSun: 50,
+        velocity: 5,
+        gameStarted: true,
+        levelFinished: false,
+        isDying: false,
+        isFinishing: false,
+        gameOver: false,
+        settingsMenuOpen: false,
+        portalPosition: new Vector3(0, 200, 0),
+        isPortalInitialized: true,
+        annihilatedPlanets: new Set<number>(),
+        isDebug: false,
+        settings: { sfxVolume: 1.0, musicVolume: 1.0 },
+      } as unknown as GameState);
+
+      const planetMarkersContainer = document.createElement('div');
+      const domRefs = {
+        scoreRef: { current: null },
+        distanceRef: { current: null },
+        sunBarRef: { current: document.createElement('div') },
+        planetMarkersRef: { current: planetMarkersContainer },
+        spaceshipMarkerRef: { current: document.createElement('div') },
+        velocityArcRef: { current: null },
+        velocityTextRef: { current: null },
+        framesPerSecondRef: { current: null },
+        debugRef: { current: null },
+      };
+
+      const systemRef = {
+        current: {
+          planets: [
+            { id: 'sun', isSun: true, isPlanet: false, position: new Vector3(0, 0, 0) },
+            {
+              id: 'p1',
+              isPlanet: true,
+              position: new Vector3(0, 50, 0),
+              color: 'rgb(51, 102, 255)',
+            },
+            {
+              id: 'p2',
+              isPlanet: true,
+              position: new Vector3(150, 0, 0),
+              color: 'rgb(255, 153, 51)',
+            },
+            {
+              id: 'comet-1',
+              isComet: true,
+              isPlanet: false,
+              position: new Vector3(0, 100, 0),
+              color: 'rgb(102, 245, 255)',
+            },
+          ],
+        },
+      };
+
+      const scoreColorScale = vi.fn().mockReturnValue({ hex: () => '#ffffff' });
+      const sunColorScale = vi.fn();
+      const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+      renderHook(() =>
+        useHudEffects({
+          systemRef,
+          scoreColorScale,
+          sunColorScale,
+          velocityColorScale,
+          domRefs,
+        } as unknown as Parameters<typeof useHudEffects>[0]),
+      );
+
+      animationFrameCallback(performance.now());
+
+      const markerElements =
+        planetMarkersContainer.querySelectorAll<HTMLDivElement>('.hud-planet-marker');
+      expect(markerElements.length).toBe(2);
+
+      // first planet at 50 / 200 = 25%
+      expect(markerElements[0]?.dataset.planetIndex).toBe('1');
+      expect(markerElements[0]?.style.left).toBe('25%');
+      expect(markerElements[0]?.style.background).toBe('rgb(51, 102, 255)');
+      expect(markerElements[0]?.classList.contains('hud-planet-marker--annihilated')).toBe(false);
+
+      // second planet at 150 / 200 = 75%
+      expect(markerElements[1]?.dataset.planetIndex).toBe('2');
+      expect(markerElements[1]?.style.left).toBe('75%');
+      expect(markerElements[1]?.style.background).toBe('rgb(255, 153, 51)');
+      expect(markerElements[1]?.classList.contains('hud-planet-marker--annihilated')).toBe(false);
+    });
+
+    it('should toggle the annihilated class when a planet becomes annihilated', () => {
+      const baseStoreState = {
+        score: new BigNumber(100),
+        distanceTraveled: 0,
+        sunRadius: 10,
+        lastPlanetDist: 200,
+        distToSun: 50,
+        velocity: 5,
+        gameStarted: true,
+        levelFinished: false,
+        isDying: false,
+        isFinishing: false,
+        gameOver: false,
+        settingsMenuOpen: false,
+        portalPosition: new Vector3(0, 200, 0),
+        isPortalInitialized: true,
+        annihilatedPlanets: new Set<number>([1]),
+        isDebug: false,
+        settings: { sfxVolume: 1.0, musicVolume: 1.0 },
+      } as unknown as GameState;
+
+      vi.mocked(useGameStore.getState).mockReturnValue(baseStoreState);
+
+      const planetMarkersContainer = document.createElement('div');
+      const domRefs = {
+        scoreRef: { current: null },
+        distanceRef: { current: null },
+        sunBarRef: { current: document.createElement('div') },
+        planetMarkersRef: { current: planetMarkersContainer },
+        spaceshipMarkerRef: { current: document.createElement('div') },
+        velocityArcRef: { current: null },
+        velocityTextRef: { current: null },
+        framesPerSecondRef: { current: null },
+        debugRef: { current: null },
+      };
+
+      const systemRef = {
+        current: {
+          planets: [
+            { id: 'sun', isSun: true, position: new Vector3(0, 0, 0) },
+            {
+              id: 'p1',
+              isPlanet: true,
+              position: new Vector3(0, 60, 0),
+              color: 'rgb(51, 102, 255)',
+            },
+            {
+              id: 'p2',
+              isPlanet: true,
+              position: new Vector3(0, 120, 0),
+              color: 'rgb(51, 204, 51)',
+            },
+          ],
+        },
+      };
+
+      const scoreColorScale = vi.fn().mockReturnValue({ hex: () => '#ffffff' });
+      const sunColorScale = vi.fn();
+      const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+      renderHook(() =>
+        useHudEffects({
+          systemRef,
+          scoreColorScale,
+          sunColorScale,
+          velocityColorScale,
+          domRefs,
+        } as unknown as Parameters<typeof useHudEffects>[0]),
+      );
+
+      animationFrameCallback(performance.now());
+
+      const markerElements =
+        planetMarkersContainer.querySelectorAll<HTMLDivElement>('.hud-planet-marker');
+      expect(markerElements[0]?.classList.contains('hud-planet-marker--annihilated')).toBe(true);
+      expect(markerElements[1]?.classList.contains('hud-planet-marker--annihilated')).toBe(false);
+
+      // annihilate planet 2 on the next frame
+      vi.mocked(useGameStore.getState).mockReturnValue({
+        ...baseStoreState,
+        annihilatedPlanets: new Set<number>([1, 2]),
+      } as unknown as GameState);
+
+      animationFrameCallback(performance.now() + 16);
+      expect(markerElements[0]?.classList.contains('hud-planet-marker--annihilated')).toBe(true);
+      expect(markerElements[1]?.classList.contains('hud-planet-marker--annihilated')).toBe(true);
+    });
+
+    it('should rebuild markers when the planets array reference changes', () => {
+      vi.mocked(useGameStore.getState).mockReturnValue({
+        score: new BigNumber(100),
+        distanceTraveled: 0,
+        sunRadius: 10,
+        lastPlanetDist: 200,
+        distToSun: 50,
+        velocity: 5,
+        gameStarted: true,
+        levelFinished: false,
+        isDying: false,
+        isFinishing: false,
+        gameOver: false,
+        settingsMenuOpen: false,
+        portalPosition: new Vector3(0, 200, 0),
+        isPortalInitialized: true,
+        annihilatedPlanets: new Set<number>(),
+        isDebug: false,
+        settings: { sfxVolume: 1.0, musicVolume: 1.0 },
+      } as unknown as GameState);
+
+      const planetMarkersContainer = document.createElement('div');
+      const domRefs = {
+        scoreRef: { current: null },
+        distanceRef: { current: null },
+        sunBarRef: { current: document.createElement('div') },
+        planetMarkersRef: { current: planetMarkersContainer },
+        spaceshipMarkerRef: { current: document.createElement('div') },
+        velocityArcRef: { current: null },
+        velocityTextRef: { current: null },
+        framesPerSecondRef: { current: null },
+        debugRef: { current: null },
+      };
+
+      const systemRef = {
+        current: {
+          planets: [
+            { id: 'sun', isSun: true, position: new Vector3(0, 0, 0) },
+            {
+              id: 'p1',
+              isPlanet: true,
+              position: new Vector3(0, 50, 0),
+              color: 'rgb(51, 102, 255)',
+            },
+          ],
+        },
+      };
+
+      const scoreColorScale = vi.fn().mockReturnValue({ hex: () => '#ffffff' });
+      const sunColorScale = vi.fn();
+      const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+      renderHook(() =>
+        useHudEffects({
+          systemRef,
+          scoreColorScale,
+          sunColorScale,
+          velocityColorScale,
+          domRefs,
+        } as unknown as Parameters<typeof useHudEffects>[0]),
+      );
+
+      animationFrameCallback(performance.now());
+      expect(planetMarkersContainer.querySelectorAll('.hud-planet-marker').length).toBe(1);
+
+      // simulate a level transition with a brand-new planets array reference
+      systemRef.current.planets = [
+        { id: 'sun', isSun: true, position: new Vector3(0, 0, 0) },
+        { id: 'p1', isPlanet: true, position: new Vector3(0, 40, 0), color: 'rgb(255, 51, 102)' },
+        { id: 'p2', isPlanet: true, position: new Vector3(0, 100, 0), color: 'rgb(255, 255, 0)' },
+        { id: 'p3', isPlanet: true, position: new Vector3(0, 160, 0), color: 'rgb(0, 255, 136)' },
+      ];
+
+      animationFrameCallback(performance.now() + 16);
+      const rebuiltMarkers =
+        planetMarkersContainer.querySelectorAll<HTMLDivElement>('.hud-planet-marker');
+      expect(rebuiltMarkers.length).toBe(3);
+      expect(rebuiltMarkers[0]?.style.background).toBe('rgb(255, 51, 102)');
+      expect(rebuiltMarkers[2]?.style.left).toBe('80%');
+    });
   });
 });

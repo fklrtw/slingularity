@@ -7,7 +7,7 @@ import {
   DIFFICULTY_PRESET_LABELS,
   type DifficultyPreset,
 } from '../../difficulty.config';
-import { useGameStore } from '../../store';
+import { type FrameRateLimit, useGameStore } from '../../store';
 import { SettingToggle } from './setting-toggle';
 import './settings-menu.css';
 
@@ -63,6 +63,7 @@ export function SettingsMenu() {
         spaceshipDetail: 'low',
         antialiasing: 'low',
         resolutionScale: 'low',
+        frameRateLimit: 30,
         postProcessing: false,
       });
     } else if (preset === 'medium') {
@@ -73,6 +74,7 @@ export function SettingsMenu() {
         spaceshipDetail: 'high',
         antialiasing: 'medium',
         resolutionScale: 'medium',
+        frameRateLimit: 60,
         postProcessing: true,
       });
     } else {
@@ -83,6 +85,7 @@ export function SettingsMenu() {
         spaceshipDetail: 'high',
         antialiasing: 'high',
         resolutionScale: 'high',
+        frameRateLimit: 'native',
         postProcessing: true,
       });
     }
@@ -405,6 +408,32 @@ export function SettingsMenu() {
                       <option value="low">Low</option>
                       <option value="medium">Medium</option>
                       <option value="high">High</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-label">
+                    <span className="setting-title">Frame Rate</span>
+                    <span className="setting-desc">
+                      Caps maximum rendering frame rate or matches your display refresh rate
+                    </span>
+                  </div>
+                  <div className="setting-control">
+                    <select
+                      aria-label="Frame Rate"
+                      value={String(settings.frameRateLimit)}
+                      onChange={(event) => {
+                        const rawValue = event.target.value;
+                        const nextFrameRateLimit: FrameRateLimit =
+                          rawValue === 'native' ? 'native' : (Number(rawValue) as 30 | 60);
+                        updateSettings({ frameRateLimit: nextFrameRateLimit });
+                      }}
+                      className="setting-dropdown"
+                    >
+                      <option value="30">30 FPS</option>
+                      <option value="60">60 FPS</option>
+                      <option value="native">Native</option>
                     </select>
                   </div>
                 </div>

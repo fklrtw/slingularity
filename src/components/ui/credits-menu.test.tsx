@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import packageJson from '../../../package.json' with { type: 'json' };
 import { CreditsMenu } from './credits-menu';
 
 describe('CreditsMenu', () => {
@@ -39,5 +40,11 @@ describe('CreditsMenu', () => {
     expect(hrefs).toContain('https://threejs.org');
     expect(hrefs).toContain('https://strudel.cc');
     expect(hrefs).toContain('https://antigravity.google');
+  });
+
+  it('displays the version from package.json', () => {
+    render(<CreditsMenu onClose={() => {}} />);
+
+    expect(screen.getByText(`v${packageJson.version} © 2026 Slingularity`)).toBeDefined();
   });
 });

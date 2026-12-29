@@ -41,6 +41,7 @@ import {
   useCameraEffects,
 } from './hooks/use-camera-effects';
 import { useDebugTrigger } from './hooks/use-debug-trigger';
+import { useFrameRateLimiter } from './hooks/use-frame-rate-limiter';
 import { useGameInputs } from './hooks/use-game-inputs';
 import { usePerformanceMonitor } from './hooks/use-performance-monitor';
 import { type RenderStatsSnapshot, useRenderStats } from './hooks/use-render-stats';
@@ -181,6 +182,7 @@ export function GameLoop({
   useSolarSystemSimulation(systemRef);
   useCameraEffects({ spaceshipRef, systemRef, offscreenTargetRef, spaceshipScreenPositionRef });
   usePerformanceMonitor();
+  useFrameRateLimiter();
 
   return null;
 }
@@ -198,6 +200,7 @@ export default function App() {
   const resetCounter = useGameStore((s) => s.resetCounter);
   const shadowsEnabled = useGameStore((s) => s.settings.shadows);
   const resolutionScale = useGameStore((s) => s.settings.resolutionScale);
+  const frameRateLimit = useGameStore((s) => s.settings.frameRateLimit);
   const antialiasing = useGameStore((s) => s.settings.antialiasing);
   const settings = useGameStore((s) => s.settings);
   const gameStarted = useGameStore((s) => s.gameStarted);
@@ -220,6 +223,8 @@ export default function App() {
     triangles: 0,
     geometries: 0,
     programs: 0,
+    cpuTimeMs: 0,
+    frameTimeMs: 0,
   });
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -282,6 +287,7 @@ export default function App() {
       <GameOverScreen />
 
       <Canvas
+        frameloop={frameRateLimit === 'native' ? 'always' : 'demand'}
         shadows={
           shadowsEnabled === 'advanced'
             ? { type: THREE.PCFShadowMap }

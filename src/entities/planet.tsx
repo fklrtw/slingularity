@@ -44,6 +44,8 @@ export interface CelestialBodyData {
   interstellarSeed?: number;
   /** outer planet radius of the level used to compute periapsis and boundary on respawn */
   interstellarSystemRadius?: number;
+  /** radial distance from the Sun beyond which an outbound interstellar Comet becomes dormant */
+  interstellarBoundaryRadius?: number;
   /** monotonically incremented whenever a new hyperbolic pass replaces trajectory parameters */
   orbitVersion?: number;
   atmosphereRadius: number;
@@ -100,12 +102,17 @@ export const planetVertexShader = `
             worldPosition = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
             mvPosition = viewMatrix * worldPosition;
             transformedNormal = normalMatrix * (instanceNormalMatrix * objectNormal);
-            vNormal = normalize((modelMatrix * vec4(instanceNormalMatrix * objectNormal, 0.0)).xyz);
+            // guard against zero-length normals when an instanced body collapses near zero scale
+            vec3 worldNormal = (modelMatrix * vec4(instanceNormalMatrix * objectNormal, 0.0)).xyz;
+            float worldNormalLength = length(worldNormal);
+            vNormal = worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0);
         #else
             worldPosition = modelMatrix * vec4(transformed, 1.0);
             mvPosition = modelViewMatrix * vec4(transformed, 1.0);
             transformedNormal = normalMatrix * objectNormal;
-            vNormal = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);
+            vec3 worldNormal = (modelMatrix * vec4(objectNormal, 0.0)).xyz;
+            float worldNormalLength = length(worldNormal);
+            vNormal = worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0);
         #endif
 
         #ifdef USE_INSTANCING_ATTRIBUTES
@@ -268,7 +275,9 @@ export const planetFragmentShader = `
         // hybrid lighting matching the Spaceship: smooth diffuse blended with soft stylized light band
         vec3 lightPos = uSunPos + vec3(0.0, 0.0, ${PLANETS_PLANET_LIGHT_Z_OFFSET.toFixed(1)});
         vec3 lightDir = normalize(lightPos - vWorldPos);
-        vec3 unitNormal = normalize(vNormal);
+        // guard against zero-length interpolated normals
+        float normalLength = length(vNormal);
+        vec3 unitNormal = normalLength > 1e-5 ? vNormal / normalLength : vec3(0.0, 0.0, 1.0);
         float normalDotLight = dot(unitNormal, lightDir);
         float smoothDiffuse = smoothstep(-0.14, 0.92, normalDotLight);
         float softStep = smoothstep(0.02, 0.22, normalDotLight) * 0.4 + smoothstep(0.42, 0.64, normalDotLight) * 0.6;
@@ -284,9 +293,10 @@ export const planetFragmentShader = `
 
         float finalDiff = max(${PLANETS_PLANET_AMBIENT_LIGHT.toFixed(2)} * 0.75, blendedDiffuse * distanceIntensity);
 
-        // restrained smooth Blinn-Phong specular highlight
+        // restrained smooth Blinn-Phong specular highlight (guard pow base against <= 0)
         vec3 halfDir = normalize(lightDir + vViewDir);
-        float specularTerm = pow(max(dot(unitNormal, halfDir), 0.0), ${(PLANETS_PLANET_SHADER.specular_pow * 1.2).toFixed(1)});
+        float specularBase = max(dot(unitNormal, halfDir), 0.0);
+        float specularTerm = specularBase > 1e-5 ? pow(specularBase, ${(PLANETS_PLANET_SHADER.specular_pow * 1.2).toFixed(1)}) : 0.0;
         vec3 specular = vec3(1.0, 0.98, 0.95) * specularTerm * ${(PLANETS_PLANET_SHADER.specular_mult * 0.55).toFixed(2)} * smoothDiffuse * distanceIntensity;
 
         // Shadow calculation
@@ -297,8 +307,9 @@ export const planetFragmentShader = `
             #endif
         #endif
 
-        // clean soft Sun-facing Fresnel rim glow
-        float fresnel = pow(1.0 - max(0.0, dot(unitNormal, vViewDir)), 2.8);
+        // clean soft Sun-facing Fresnel rim glow (guard pow base against <= 0)
+        float fresnelBase = clamp(1.0 - max(0.0, dot(unitNormal, vViewDir)), 0.0, 1.0);
+        float fresnel = fresnelBase > 1e-5 ? pow(fresnelBase, 2.8) : 0.0;
         float litRimMask = smoothstep(-0.18, 0.62, normalDotLight);
         vec3 rimColor = mix(bodyColor, vec3(0.92, 0.96, 1.0), 0.55);
         vec3 rim = rimColor * fresnel * litRimMask * ${(PLANETS_PLANET_SHADER.rim_mult * 1.1).toFixed(2)};
@@ -349,12 +360,17 @@ export const ringVertexShader = `
             worldPosition = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
             mvPosition = viewMatrix * worldPosition;
             transformedNormal = normalMatrix * (instanceNormalMatrix * objectNormal);
-            vNormal = normalize((modelMatrix * vec4(instanceNormalMatrix * objectNormal, 0.0)).xyz);
+            // guard against zero-length normals when an instanced body collapses near zero scale
+            vec3 worldNormal = (modelMatrix * vec4(instanceNormalMatrix * objectNormal, 0.0)).xyz;
+            float worldNormalLength = length(worldNormal);
+            vNormal = worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0);
         #else
             worldPosition = modelMatrix * vec4(transformed, 1.0);
             mvPosition = modelViewMatrix * vec4(transformed, 1.0);
             transformedNormal = normalMatrix * objectNormal;
-            vNormal = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);
+            vec3 worldNormal = (modelMatrix * vec4(objectNormal, 0.0)).xyz;
+            float worldNormalLength = length(worldNormal);
+            vNormal = worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0);
         #endif
 
         #ifdef USE_INSTANCING_ATTRIBUTES
@@ -448,7 +464,7 @@ export const ringFragmentShader = `
         float ring = sin(r * ${PLANETS_RING_SHADER.bands_count.toFixed(1)}) * 0.5 + 0.5;
         ring = step(${PLANETS_RING_SHADER.bands_sharpness.toFixed(2)}, ring);
         float alpha = ringOpacity * (${PLANETS_RING_SHADER.opacity_base.toFixed(2)} + ${PLANETS_RING_SHADER.opacity_mult.toFixed(2)} * ring);
-        alpha *= smoothstep(outerFade, outerFade - 0.03, r) * smoothstep(innerFade - 0.03, innerFade, r);
+        alpha *= (1.0 - smoothstep(outerFade - 0.03, outerFade, r)) * smoothstep(innerFade - 0.03, innerFade, r);
         gl_FragColor = vec4(ringColor, alpha * shadow);
     }
 `;
@@ -503,7 +519,9 @@ export const paintFragmentShader = `
         // deform circular wave forward along local +X when uForwardDeform > 0
         if (uForwardDeform > 0.001 && rawDist > 0.0001) {
             float cosAngle = dir.x;
-            float forwardWeight = pow(0.5 + 0.5 * cosAngle, 2.0);
+            // clamp and square directly instead of pow() to avoid NaN on negative or zero base
+            float halfCos = clamp(0.5 + 0.5 * cosAngle, 0.0, 1.0);
+            float forwardWeight = halfCos * halfCos;
             float directionalRadius = (1.0 + uForwardDeform * forwardWeight) / (1.0 + uForwardDeform);
             dist = rawDist / directionalRadius;
         }
@@ -512,8 +530,8 @@ export const paintFragmentShader = `
         float detailNoise = valueNoise(dir * 7.0 + vec2(rawDist * 3.2, uSeed * 2.11));
         float turbulence = angularNoise * 0.65 + detailNoise * 0.35;
         float distortedDist = dist + (turbulence - 0.5) * 0.14;
-        // paint expands from apex/center outwards along local +X
-        float paint = smoothstep(uProgress, uProgress - 0.14, distortedDist);
+        // paint expands from apex/center outwards along local +X (avoid inverted smoothstep bounds)
+        float paint = 1.0 - smoothstep(uProgress - 0.14, uProgress, distortedDist);
         // softly feather the outer turbulent front arc
         float outerEdge = 1.0 - smoothstep(0.82, 1.02, distortedDist);
         // dissolve cones starting from the origin outward toward the tip when uInnerProgress > 0
@@ -524,7 +542,8 @@ export const paintFragmentShader = `
         // apply forward cone angular mask when moving as a cone (uConeHalfAngle < PI)
         float coneMask = 1.0;
         if (uConeHalfAngle < 3.13) {
-            float angle = abs(atan(centered.y, centered.x));
+            // guard atan(0.0, 0.0) which is undefined and can produce NaN on mobile GPUs
+            float angle = rawDist > 0.0001 ? abs(atan(centered.y, centered.x)) : 0.0;
             float perturbedAngle = angle + (angularNoise - 0.5) * uConeSoftness * 0.9;
             coneMask = 1.0 - smoothstep(
                 uConeHalfAngle - uConeSoftness,
@@ -584,12 +603,17 @@ export const atmosphereVertexShader = `
             worldPosition = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
             mvPosition = viewMatrix * worldPosition;
             transformedNormal = normalMatrix * (instanceNormalMatrix * objectNormal);
-            vNormal = normalize((modelMatrix * vec4(instanceNormalMatrix * objectNormal, 0.0)).xyz);
+            // guard against zero-length normals when an instanced body collapses near zero scale
+            vec3 worldNormal = (modelMatrix * vec4(instanceNormalMatrix * objectNormal, 0.0)).xyz;
+            float worldNormalLength = length(worldNormal);
+            vNormal = worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0);
         #else
             worldPosition = modelMatrix * vec4(transformed, 1.0);
             mvPosition = modelViewMatrix * vec4(transformed, 1.0);
             transformedNormal = normalMatrix * objectNormal;
-            vNormal = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);
+            vec3 worldNormal = (modelMatrix * vec4(objectNormal, 0.0)).xyz;
+            float worldNormalLength = length(worldNormal);
+            vNormal = worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0);
         #endif
 
         #ifdef USE_INSTANCING_ATTRIBUTES
@@ -667,22 +691,26 @@ export const atmosphereFragmentShader = `
         #endif
 
         vec2 offset = vUv - 0.5;
-        float dist = length(offset) * 2.0;
+        float offsetLength = length(offset);
+        float dist = offsetLength * 2.0;
 
-        vec2 dir = normalize(offset);
+        // guard normalize against zero-length offset at the center of the quad
+        vec2 dir = offsetLength > 1e-5 ? offset / offsetLength : vec2(1.0, 0.0);
         float dotProd = dot(dir, sunDir);
 
         // Atmosphere on the dark side should receive shadow from its own planet.
         // dotProd > 0 means sun side, < 0 means dark side.
         // We fade the atmosphere on the dark side to simulate the planet blocking the light.
         float atmosphereShadow = smoothstep(-0.5, 0.5, dotProd);
-        float radialFade = pow(smoothstep(1.0, 0.0, dist), 1.35);
+        // avoid inverted smoothstep bounds and pow(0.0, y) undefined behavior
+        float radialFactor = 1.0 - smoothstep(0.0, 1.0, dist);
+        float radialFade = radialFactor > 1e-5 ? pow(radialFactor, 1.35) : 0.0;
         float baseAlpha = radialFade * ${PLANETS_ATMOSPHERE_OPACITY.toFixed(2)} * (0.1 + 0.9 * atmosphereShadow);
 
         float angle = acos(clamp(dotProd, -1.0, 1.0));
 
         float halfAngle = radians(uGlowAngle) / 2.0;
-        float glow = smoothstep(halfAngle, halfAngle * 0.5, angle);
+        float glow = 1.0 - smoothstep(halfAngle * 0.5, halfAngle, angle);
 
         float realShadow = 1.0;
         #ifdef USE_SHADOWMAP
@@ -708,7 +736,8 @@ export const basicAtmosphereFragmentShader = `
     uniform vec3 uColor;
     void main() {
         float dist = length(vUv - 0.5) * 2.0;
-        float alpha = pow(smoothstep(1.0, 0.0, dist), 1.35) * ${PLANETS_ATMOSPHERE_OPACITY.toFixed(2)};
+        float radialFactor = 1.0 - smoothstep(0.0, 1.0, dist);
+        float alpha = (radialFactor > 1e-5 ? pow(radialFactor, 1.35) : 0.0) * ${PLANETS_ATMOSPHERE_OPACITY.toFixed(2)};
         gl_FragColor = vec4(uColor, alpha);
     }
 `;
@@ -724,7 +753,7 @@ export const basicRingFragmentShader = `
     uniform float uOuterFade;
     void main() {
         float r = length(vUv - 0.5) * 2.0;
-        float alpha = opacity * smoothstep(uOuterFade, uOuterFade - 0.03, r) * smoothstep(uInnerFade - 0.03, uInnerFade, r);
+        float alpha = opacity * (1.0 - smoothstep(uOuterFade - 0.03, uOuterFade, r)) * smoothstep(uInnerFade - 0.03, uInnerFade, r);
         gl_FragColor = vec4(uColor, alpha);
     }
 `;

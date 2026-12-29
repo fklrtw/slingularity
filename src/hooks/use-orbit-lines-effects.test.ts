@@ -6,14 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CelestialBodyData } from '../entities/planet';
 import {
   PLANETS_ORBIT_LINE_FADE_DURATION_SECONDS,
-  PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO,
   PLANETS_ORBIT_LINE_INTERSTELLAR_FADE_DURATION_SECONDS,
 } from '../entities/planet.config';
 import type { SystemRefData } from '../entities/solar-system';
-import { getHyperbolicOrbitState, getPlanetOrbitState } from '../physics/solar-system-physics';
+import { PHYSICS_SUN_MASS } from '../entities/sun.config';
 import { type GameState, useGameStore } from '../store';
 import {
   buildOrbitLinesBufferData,
+  computeCometArcFade,
   computeInterstellarEdgeFade,
   rebuildActiveOrbitLinesBuffer,
   useOrbitLinesEffects,
@@ -114,129 +114,79 @@ describe('orbit lines buffer builders', () => {
     expect(bufferData.positions[2]).toBeCloseTo(0);
   });
 
-  it('should match physics positions for a rotated comet orbit', () => {
-    const orbitRotation = Math.PI / 3;
-    const segmentsPerOrbit = 12;
+  it('should build a forward-predicted fading arc starting at a Comet position', () => {
+    const segmentsPerOrbit = 10;
+    const sun = {
+      id: 'sun',
+      isSun: true,
+      position: new Vector3(0, 0, 0),
+      velocity: new Vector3(),
+      mass: PHYSICS_SUN_MASS,
+      radius: 15,
+      atmosphereRadius: 15,
+      crashRadius: 15,
+    } as unknown as CelestialBodyData;
     const comet = {
       id: 'c1',
       isComet: true,
-      position: new Vector3(),
-      semiMajorAxis: 200,
-      semiMinorAxis: 120,
-      focusOffset: 160,
-      orbitRotation,
+      position: new Vector3(150, 0, 0),
+      velocity: new Vector3(0, 260, 0),
+      mass: 440,
+      radius: 2.5,
+      atmosphereRadius: 5,
+      crashRadius: 3,
       color: '#ffffff',
     } as unknown as CelestialBodyData;
 
-    const bufferData = buildOrbitLinesBufferData([comet], '#555555', segmentsPerOrbit);
-    const sunOrigin = new Vector3(0, 0, 0);
-    const expectedStart = new Vector3();
-    const expectedEnd = new Vector3();
-    const unusedVelocity = new Vector3();
+    const bufferData = buildOrbitLinesBufferData([sun, comet], '#555555', segmentsPerOrbit);
 
-    for (let segmentIndex = 0; segmentIndex < segmentsPerOrbit; segmentIndex++) {
-      const startAngle = (segmentIndex / segmentsPerOrbit) * Math.PI * 2;
-      const endAngle = ((segmentIndex + 1) / segmentsPerOrbit) * Math.PI * 2;
+    // arc starts exactly at the Comet position relative to the Sun
+    expect(bufferData.positions[0]).toBeCloseTo(150, 4);
+    expect(bufferData.positions[1]).toBeCloseTo(0, 4);
+    expect(bufferData.positions[2]).toBeCloseTo(0, 5);
 
-      getPlanetOrbitState(
-        startAngle,
-        comet.semiMajorAxis ?? 0,
-        comet.semiMinorAxis ?? 0,
-        comet.focusOffset ?? 0,
-        sunOrigin,
-        expectedStart,
-        unusedVelocity,
-        0,
-        orbitRotation,
-      );
-      getPlanetOrbitState(
-        endAngle,
-        comet.semiMajorAxis ?? 0,
-        comet.semiMinorAxis ?? 0,
-        comet.focusOffset ?? 0,
-        sunOrigin,
-        expectedEnd,
-        unusedVelocity,
-        0,
-        orbitRotation,
-      );
+    // first segment advances along the Comet's velocity direction (+Y) and curves inward (-X)
+    expect(bufferData.positions[3 + 1]).toBeGreaterThan(0);
+    expect(bufferData.positions[3]).toBeLessThan(150);
 
-      const startPositionIndex = segmentIndex * 2 * 3;
-      const endPositionIndex = (segmentIndex * 2 + 1) * 3;
-
-      expect(bufferData.positions[startPositionIndex]).toBeCloseTo(expectedStart.x, 4);
-      expect(bufferData.positions[startPositionIndex + 1]).toBeCloseTo(expectedStart.y, 4);
-      expect(bufferData.positions[startPositionIndex + 2]).toBeCloseTo(0, 5);
-      expect(bufferData.positions[endPositionIndex]).toBeCloseTo(expectedEnd.x, 4);
-      expect(bufferData.positions[endPositionIndex + 1]).toBeCloseTo(expectedEnd.y, 4);
-      expect(bufferData.positions[endPositionIndex + 2]).toBeCloseTo(0, 5);
-    }
+    // arc fades smoothly to zero at both the head and tip while staying opaque in the interior
+    expect(computeCometArcFade(0)).toBe(0);
+    expect(computeCometArcFade(1)).toBe(0);
+    expect(computeCometArcFade(0.15)).toBe(1);
+    expect(bufferData.colors[3]).toBe(0);
+    expect(bufferData.colors[(segmentsPerOrbit * 2 - 1) * 4 + 3]).toBe(0);
+    expect(bufferData.colors[2 * 2 * 4 + 3]).toBeGreaterThan(0.5);
   });
 
-  it('should build an open hyperbolic curve matching physics for an interstellar Comet', () => {
-    const semiMajorAxis = 200;
-    const eccentricity = 1.5;
-    const semiMinorAxis = semiMajorAxis * Math.sqrt(eccentricity * eccentricity - 1);
-    const focusOffset = semiMajorAxis * eccentricity;
-    const orbitRotation = Math.PI / 4;
-    const hyperbolicBound = 1.4;
+  it('should build an open forward-predicted arc for an interstellar Comet', () => {
     const segmentsPerOrbit = 10;
+    const sun = {
+      id: 'sun',
+      isSun: true,
+      position: new Vector3(0, 0, 0),
+      velocity: new Vector3(),
+      mass: PHYSICS_SUN_MASS,
+      radius: 15,
+      atmosphereRadius: 15,
+      crashRadius: 15,
+    } as unknown as CelestialBodyData;
     const comet = {
       id: 'ic1',
       isComet: true,
       isInterstellar: true,
-      position: new Vector3(),
-      semiMajorAxis,
-      semiMinorAxis,
-      focusOffset,
-      orbitRotation,
-      hyperbolicBound,
+      position: new Vector3(250, -100, 0),
+      velocity: new Vector3(-200, 120, 0),
+      mass: 440,
+      radius: 2.5,
+      atmosphereRadius: 5,
+      crashRadius: 3,
       color: '#66f5ff',
     } as unknown as CelestialBodyData;
 
-    const bufferData = buildOrbitLinesBufferData([comet], '#555555', segmentsPerOrbit);
-    const sunOrigin = new Vector3(0, 0, 0);
-    const expectedStart = new Vector3();
-    const expectedEnd = new Vector3();
-    const unusedVelocity = new Vector3();
+    const bufferData = buildOrbitLinesBufferData([sun, comet], '#555555', segmentsPerOrbit);
 
-    for (let segmentIndex = 0; segmentIndex < segmentsPerOrbit; segmentIndex++) {
-      const startAnomaly =
-        -hyperbolicBound + (segmentIndex / segmentsPerOrbit) * hyperbolicBound * 2;
-      const endAnomaly =
-        -hyperbolicBound + ((segmentIndex + 1) / segmentsPerOrbit) * hyperbolicBound * 2;
-      getHyperbolicOrbitState(
-        startAnomaly,
-        semiMajorAxis,
-        semiMinorAxis,
-        focusOffset,
-        sunOrigin,
-        expectedStart,
-        unusedVelocity,
-        1,
-        orbitRotation,
-      );
-      getHyperbolicOrbitState(
-        endAnomaly,
-        semiMajorAxis,
-        semiMinorAxis,
-        focusOffset,
-        sunOrigin,
-        expectedEnd,
-        unusedVelocity,
-        1,
-        orbitRotation,
-      );
-
-      const startPositionIndex = segmentIndex * 2 * 3;
-      const endPositionIndex = (segmentIndex * 2 + 1) * 3;
-      expect(bufferData.positions[startPositionIndex]).toBeCloseTo(expectedStart.x, 4);
-      expect(bufferData.positions[startPositionIndex + 1]).toBeCloseTo(expectedStart.y, 4);
-      expect(bufferData.positions[endPositionIndex]).toBeCloseTo(expectedEnd.x, 4);
-      expect(bufferData.positions[endPositionIndex + 1]).toBeCloseTo(expectedEnd.y, 4);
-    }
-
-    // verify curve is open (start and end endpoints are far apart)
+    expect(bufferData.positions[0]).toBeCloseTo(250, 4);
+    expect(bufferData.positions[1]).toBeCloseTo(-100, 4);
     const lastEndIndex = (segmentsPerOrbit * 2 - 1) * 3;
     const endpointDistance = Math.hypot(
       bufferData.positions[lastEndIndex] - bufferData.positions[0],
@@ -245,56 +195,11 @@ describe('orbit lines buffer builders', () => {
     expect(endpointDistance).toBeGreaterThan(100);
   });
 
-  it('should smoothly fade interstellar Comet vertex alphas at both open ends', () => {
-    expect(computeInterstellarEdgeFade(0, PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO)).toBe(0);
-    expect(computeInterstellarEdgeFade(1, PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO)).toBe(0);
-    expect(computeInterstellarEdgeFade(0.5, PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO)).toBe(
-      1,
-    );
-    expect(
-      computeInterstellarEdgeFade(0.1, PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO),
-    ).toBeCloseTo(
-      computeInterstellarEdgeFade(0.9, PLANETS_ORBIT_LINE_INTERSTELLAR_EDGE_FADE_RATIO),
-      6,
-    );
-
-    const segmentsPerOrbit = 20;
-    const comet = {
-      id: 'ic-fade',
-      isComet: true,
-      isInterstellar: true,
-      position: new Vector3(),
-      semiMajorAxis: 200,
-      semiMinorAxis: 180,
-      focusOffset: 300,
-      hyperbolicBound: 1.5,
-      color: '#66f5ff',
-    } as unknown as CelestialBodyData;
-
-    const bufferData = buildOrbitLinesBufferData([comet], '#555555', segmentsPerOrbit);
-    const firstVertexAlpha = bufferData.colors[3];
-    const lastVertexAlpha = bufferData.colors[(segmentsPerOrbit * 2 - 1) * 4 + 3];
-    const midSegmentStartAlpha = bufferData.colors[(segmentsPerOrbit / 2) * 2 * 4 + 3];
-
-    // both open endpoints fade completely to zero while the middle stays fully opaque
-    expect(firstVertexAlpha).toBe(0);
-    expect(lastVertexAlpha).toBe(0);
-    expect(midSegmentStartAlpha).toBe(1);
-
-    // verify continuity across adjacent segment vertices
-    for (let segmentIndex = 0; segmentIndex < segmentsPerOrbit - 1; segmentIndex++) {
-      const currentEndAlpha = bufferData.colors[(segmentIndex * 2 + 1) * 4 + 3];
-      const nextStartAlpha = bufferData.colors[(segmentIndex + 1) * 2 * 4 + 3];
-      expect(currentEndAlpha).toBeCloseTo(nextStartAlpha, 6);
-    }
-
-    // verify symmetry between both open ends
-    for (let segmentIndex = 0; segmentIndex < segmentsPerOrbit; segmentIndex++) {
-      const mirroredSegmentIndex = segmentsPerOrbit - 1 - segmentIndex;
-      const startAlpha = bufferData.colors[segmentIndex * 2 * 4 + 3];
-      const mirroredEndAlpha = bufferData.colors[(mirroredSegmentIndex * 2 + 1) * 4 + 3];
-      expect(startAlpha).toBeCloseTo(mirroredEndAlpha, 6);
-    }
+  it('should keep computeInterstellarEdgeFade symmetric and zero at open endpoints', () => {
+    expect(computeInterstellarEdgeFade(0)).toBe(0);
+    expect(computeInterstellarEdgeFade(1)).toBe(0);
+    expect(computeInterstellarEdgeFade(0.5)).toBe(1);
+    expect(computeInterstellarEdgeFade(0.1)).toBeCloseTo(computeInterstellarEdgeFade(0.9), 6);
   });
 
   it('should exclude dormant interstellar Comets during compaction', () => {
@@ -303,11 +208,12 @@ describe('orbit lines buffer builders', () => {
       isComet: true,
       isInterstellar: true,
       isDormant: true,
-      position: new Vector3(),
-      semiMajorAxis: 200,
-      semiMinorAxis: 180,
-      focusOffset: 300,
-      hyperbolicBound: 1.5,
+      position: new Vector3(200, 0, 0),
+      velocity: new Vector3(0, 200, 0),
+      mass: 440,
+      radius: 2.5,
+      atmosphereRadius: 5,
+      crashRadius: 3,
       color: '#66f5ff',
     } as unknown as CelestialBodyData;
 
@@ -424,16 +330,27 @@ describe('useOrbitLinesEffects', () => {
 
   it('should fade out annihilated interstellar Comet trajectories smoothly instead of snapping off', () => {
     const segmentsPerOrbit = 10;
-    const midVertexColorAlphaIndex = (segmentsPerOrbit / 2) * 2 * 4 + 3;
+    const midVertexColorAlphaIndex = 2 * 2 * 4 + 3;
     const interstellarSystem = {
       planets: [
-        { isSun: true, position: new Vector3(0, 0, 0), semiMajorAxis: 0, semiMinorAxis: 0 },
+        {
+          isSun: true,
+          position: new Vector3(0, 0, 0),
+          velocity: new Vector3(),
+          mass: PHYSICS_SUN_MASS,
+          radius: 15,
+          semiMajorAxis: 0,
+          semiMinorAxis: 0,
+        },
         {
           id: 'ic1',
           isComet: true,
           isInterstellar: true,
           isDormant: false,
-          position: new Vector3(0, 0, 0),
+          position: new Vector3(200, 0, 0),
+          velocity: new Vector3(0, 260, 0),
+          mass: 440,
+          radius: 2.5,
           semiMajorAxis: 200,
           semiMinorAxis: 223.6,
           focusOffset: 300,
@@ -488,16 +405,27 @@ describe('useOrbitLinesEffects', () => {
     expect(setDrawRangeSpy.mock.calls.at(-1)).toEqual([0, 0]);
   });
 
-  it('should refresh hyperbolic vertices in place when orbitVersion increments', () => {
+  it('should refresh predicted arc vertices in place when a Comet moves or orbitVersion increments', () => {
     const interstellarSystem = {
       planets: [
-        { isSun: true, position: new Vector3(0, 0, 0), semiMajorAxis: 0, semiMinorAxis: 0 },
+        {
+          isSun: true,
+          position: new Vector3(0, 0, 0),
+          velocity: new Vector3(),
+          mass: PHYSICS_SUN_MASS,
+          radius: 15,
+          semiMajorAxis: 0,
+          semiMinorAxis: 0,
+        },
         {
           id: 'ic1',
           isComet: true,
           isInterstellar: true,
           isDormant: false,
-          position: new Vector3(0, 0, 0),
+          position: new Vector3(200, 0, 0),
+          velocity: new Vector3(0, 260, 0),
+          mass: 440,
+          radius: 2.5,
           semiMajorAxis: 200,
           semiMinorAxis: 223.6,
           focusOffset: 300,
@@ -523,9 +451,9 @@ describe('useOrbitLinesEffects', () => {
       useOrbitLinesEffects({ systemData: interstellarSystem, bufferData, geometry }),
     );
 
-    // rotate the hyperbolic pass and increment orbitVersion
+    // move the Comet and increment orbitVersion
     const comet = interstellarSystem.planets[1];
-    comet.orbitRotation = Math.PI / 2;
+    comet.position.set(100, 180, 0);
     comet.orbitVersion = 2;
 
     for (let frame = 0; frame < 4; frame++) {
@@ -540,16 +468,27 @@ describe('useOrbitLinesEffects', () => {
 
   it('should fade out interstellar Comet trajectory smoothly on dormancy and compact it out at zero', () => {
     const segmentsPerOrbit = 10;
-    const midVertexColorAlphaIndex = (segmentsPerOrbit / 2) * 2 * 4 + 3;
+    const midVertexColorAlphaIndex = 2 * 2 * 4 + 3;
     const interstellarSystem = {
       planets: [
-        { isSun: true, position: new Vector3(0, 0, 0), semiMajorAxis: 0, semiMinorAxis: 0 },
+        {
+          isSun: true,
+          position: new Vector3(0, 0, 0),
+          velocity: new Vector3(),
+          mass: PHYSICS_SUN_MASS,
+          radius: 15,
+          semiMajorAxis: 0,
+          semiMinorAxis: 0,
+        },
         {
           id: 'ic1',
           isComet: true,
           isInterstellar: true,
           isDormant: false,
-          position: new Vector3(0, 0, 0),
+          position: new Vector3(200, 0, 0),
+          velocity: new Vector3(0, 260, 0),
+          mass: 440,
+          radius: 2.5,
           semiMajorAxis: 200,
           semiMinorAxis: 223.6,
           focusOffset: 300,
@@ -616,16 +555,27 @@ describe('useOrbitLinesEffects', () => {
 
   it('should fade in interstellar Comet trajectory smoothly when a new pass begins', () => {
     const segmentsPerOrbit = 10;
-    const midVertexColorAlphaIndex = (segmentsPerOrbit / 2) * 2 * 4 + 3;
+    const midVertexColorAlphaIndex = 2 * 2 * 4 + 3;
     const interstellarSystem = {
       planets: [
-        { isSun: true, position: new Vector3(0, 0, 0), semiMajorAxis: 0, semiMinorAxis: 0 },
+        {
+          isSun: true,
+          position: new Vector3(0, 0, 0),
+          velocity: new Vector3(),
+          mass: PHYSICS_SUN_MASS,
+          radius: 15,
+          semiMajorAxis: 0,
+          semiMinorAxis: 0,
+        },
         {
           id: 'ic1',
           isComet: true,
           isInterstellar: true,
           isDormant: true,
-          position: new Vector3(0, 0, 0),
+          position: new Vector3(200, 0, 0),
+          velocity: new Vector3(0, 260, 0),
+          mass: 440,
+          radius: 2.5,
           semiMajorAxis: 200,
           semiMinorAxis: 223.6,
           focusOffset: 300,

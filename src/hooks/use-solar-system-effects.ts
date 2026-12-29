@@ -627,7 +627,8 @@ export function useSolarSystemEffects({
           animationState.position.addScaledVector(animationState.velocity, simulationDelta);
           const progress = elapsed / phase1Duration;
           const easeIn = progress * progress;
-          const collapsedScale = planet.radius * (1.0 - easeIn);
+          const remainingScaleFactor = 1.0 - easeIn;
+          const collapsedScale = planet.radius * remainingScaleFactor;
 
           scratchColor.copy(animationState.color);
           if (animationState.ringColor) {
@@ -635,7 +636,8 @@ export function useSolarSystemEffects({
           }
           scratchColor.offsetHSL(0, 0.6 * easeIn, 0);
 
-          if (bodyInstancedMesh) {
+          // skip submitting degenerate near-zero scale matrices to avoid FP16 normal underflow
+          if (remainingScaleFactor >= 0.01 && bodyInstancedMesh) {
             const bodySlot = isComet ? activeCometCount : activePlanetCount;
             if (isComet) {
               activeCometCount++;
@@ -659,12 +661,17 @@ export function useSolarSystemEffects({
             }
           }
 
-          if (ringMesh && planet.hasRings === true && !annihilatedRings.has(bodyIndex)) {
+          if (
+            remainingScaleFactor >= 0.01 &&
+            ringMesh &&
+            planet.hasRings === true &&
+            !annihilatedRings.has(bodyIndex)
+          ) {
             const ringSlot = activeRingCount;
             activeRingCount++;
             const outerRadius =
               planet.ringOuterRadius || planet.radius * PLANETS_RING_OUTER_RADIUS_FACTOR;
-            const ringScale = outerRadius * (1.0 - easeIn);
+            const ringScale = outerRadius * remainingScaleFactor;
             if (planet.ringRotation) {
               scratchEuler.set(
                 planet.ringRotation[0],

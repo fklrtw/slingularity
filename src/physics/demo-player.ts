@@ -684,6 +684,11 @@ function buildSolarSystemTimeline(
       timeline.portalDistances[stepIndex] = _portalOutwardDirection.distanceTo(sunPosition);
     }
 
+    // keep cloned Sun mass synced so Newtonian Comets respond to swallowed mass accumulation
+    if (bodyClones[0]?.isSun) {
+      bodyClones[0].mass = simulatedSunMass;
+    }
+
     // advance all celestial bodies and sun radius for the next timeline tick
     for (let bodyIndex = 1; bodyIndex < bodyCount; bodyIndex++) {
       const body = bodyClones[bodyIndex];
@@ -692,6 +697,8 @@ function buildSolarSystemTimeline(
         sunPosition,
         DEMO_PLAYER_TIMELINE_STEP,
         annihilatedPlanets.has(bodyIndex),
+        bodyClones,
+        annihilatedPlanets,
       );
     }
 

@@ -46,7 +46,10 @@ describe('Atmosphere Shader', () => {
       'float atmosphereShadow = smoothstep(-0.5, 0.5, dotProd);',
     );
     expect(atmosphereFragmentShader).toContain(
-      'float radialFade = pow(smoothstep(1.0, 0.0, dist), 1.35);',
+      'float radialFactor = 1.0 - smoothstep(0.0, 1.0, dist);',
+    );
+    expect(atmosphereFragmentShader).toContain(
+      'float radialFade = radialFactor > 1e-5 ? pow(radialFactor, 1.35) : 0.0;',
     );
     expect(atmosphereFragmentShader).toContain(
       'float baseAlpha = radialFade * 0.35 * (0.1 + 0.9 * atmosphereShadow);',

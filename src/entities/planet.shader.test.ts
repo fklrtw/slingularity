@@ -1,6 +1,12 @@
 import { ShaderChunk } from 'three';
 import { describe, expect, it } from 'vitest';
-import { paintFragmentShader, planetFragmentShader, planetVertexShader } from './planet';
+import {
+  atmosphereFragmentShader,
+  paintFragmentShader,
+  planetFragmentShader,
+  planetVertexShader,
+  ringVertexShader,
+} from './planet';
 
 /**
  * Utility to expand Three.js shader includes for analysis.
@@ -71,5 +77,36 @@ describe('Planet Shader Compilation (String Analysis)', () => {
     expect(paintFragmentShader).toContain('directionalRadius');
     expect(paintFragmentShader).toContain('atan(centered.y, centered.x)');
     expect(paintFragmentShader).toContain('coneMask');
+  });
+
+  it('paint fragment shader should avoid NaN and GLSL ES undefined behavior', () => {
+    expect(paintFragmentShader).not.toContain('pow(0.5 + 0.5 * cosAngle, 2.0)');
+    expect(paintFragmentShader).toContain('float halfCos = clamp(0.5 + 0.5 * cosAngle, 0.0, 1.0);');
+    expect(paintFragmentShader).toContain(
+      'rawDist > 0.0001 ? abs(atan(centered.y, centered.x)) : 0.0',
+    );
+    expect(paintFragmentShader).not.toContain(
+      'smoothstep(uProgress, uProgress - 0.14, distortedDist)',
+    );
+    expect(paintFragmentShader).toContain(
+      '1.0 - smoothstep(uProgress - 0.14, uProgress, distortedDist)',
+    );
+  });
+
+  it('planet and ring vertex shaders should guard world normal normalization', () => {
+    expect(planetVertexShader).toContain(
+      'worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0)',
+    );
+    expect(ringVertexShader).toContain(
+      'worldNormalLength > 1e-5 ? worldNormal / worldNormalLength : vec3(0.0, 0.0, 1.0)',
+    );
+  });
+
+  it('atmosphere fragment shader should guard offset normalization and avoid inverted smoothstep', () => {
+    expect(atmosphereFragmentShader).toContain(
+      'offsetLength > 1e-5 ? offset / offsetLength : vec2(1.0, 0.0)',
+    );
+    expect(atmosphereFragmentShader).not.toContain('smoothstep(1.0, 0.0, dist)');
+    expect(atmosphereFragmentShader).toContain('1.0 - smoothstep(0.0, 1.0, dist)');
   });
 });

@@ -94,6 +94,16 @@ export const SOLAR_SYSTEM_PLANET_OMEGA = 0.25;
  */
 export const SOLAR_SYSTEM_COMET_OMEGA = 2.0;
 /**
+ * Multiplier scaling the Sun's Newtonian gravitational pull on Comets
+ * Matches vis-viva orbital speeds to the solar system pacing.
+ */
+export const SOLAR_SYSTEM_COMET_SUN_GRAVITY_FACTOR = 1.0;
+/**
+ * Multiplier scaling active planet gravitational pull on Comets
+ * Produces visible orbital deflection and slingshots while keeping distant orbits stable.
+ */
+export const SOLAR_SYSTEM_COMET_PLANET_GRAVITY_FACTOR = 0.45;
+/**
  * Minimum distance a comet's orbit can pass from the sun center
  */
 export const SOLAR_SYSTEM_COMET_MIN_PERIAPSIS = 70.0;

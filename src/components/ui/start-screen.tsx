@@ -107,6 +107,7 @@ export function StartScreen() {
     settings.detailLevel === 'low' &&
     settings.antialiasing === 'low' &&
     settings.resolutionScale === 'low' &&
+    settings.frameRateLimit === 30 &&
     !settings.postProcessing
       ? 'low'
       : settings.shaders === 'basic' &&
@@ -114,6 +115,7 @@ export function StartScreen() {
           settings.detailLevel === 'medium' &&
           settings.antialiasing === 'medium' &&
           settings.resolutionScale === 'medium' &&
+          settings.frameRateLimit === 60 &&
           settings.postProcessing
         ? 'medium'
         : settings.shaders === 'advanced' &&
@@ -121,6 +123,7 @@ export function StartScreen() {
             settings.detailLevel === 'high' &&
             settings.antialiasing === 'high' &&
             settings.resolutionScale === 'high' &&
+            settings.frameRateLimit === 'native' &&
             settings.postProcessing
           ? 'high'
           : null;
@@ -136,6 +139,7 @@ export function StartScreen() {
         detailLevel: 'low',
         antialiasing: 'low',
         resolutionScale: 'low',
+        frameRateLimit: 30,
         postProcessing: false,
       });
     } else if (preset === 'medium') {
@@ -145,6 +149,7 @@ export function StartScreen() {
         detailLevel: 'medium',
         antialiasing: 'medium',
         resolutionScale: 'medium',
+        frameRateLimit: 60,
         postProcessing: true,
       });
     } else {
@@ -154,6 +159,7 @@ export function StartScreen() {
         detailLevel: 'high',
         antialiasing: 'high',
         resolutionScale: 'high',
+        frameRateLimit: 'native',
         postProcessing: true,
       });
     }

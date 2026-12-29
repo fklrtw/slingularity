@@ -15,6 +15,7 @@ describe('Game Settings Defaults', () => {
     expect(settings.detailLevel).toBe('high');
     expect(settings.antialiasing).toBe('high');
     expect(settings.resolutionScale).toBe('high');
+    expect(settings.frameRateLimit).toBe('native');
     expect(settings.postProcessing).toBe(true);
   });
 

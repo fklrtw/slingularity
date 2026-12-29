@@ -53,4 +53,27 @@ describe('SettingsMenu', () => {
     expect(screen.queryByLabelText('Planet Skipping')).toBeNull();
     expect(screen.queryByLabelText('Flight Style')).toBeNull();
   });
+
+  it('should update frameRateLimit via the Frame Rate dropdown and quality presets', () => {
+    useGameStore.getState().updateSettings({ frameRateLimit: 'native' });
+    render(<SettingsMenu />);
+
+    const frameRateSelect = screen.getByLabelText('Frame Rate') as HTMLSelectElement;
+    expect(frameRateSelect.value).toBe('native');
+
+    fireEvent.change(frameRateSelect, { target: { value: '60' } });
+    expect(useGameStore.getState().settings.frameRateLimit).toBe(60);
+
+    fireEvent.change(frameRateSelect, { target: { value: '30' } });
+    expect(useGameStore.getState().settings.frameRateLimit).toBe(30);
+
+    fireEvent.click(screen.getByRole('button', { name: 'High' }));
+    expect(useGameStore.getState().settings.frameRateLimit).toBe('native');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Medium' }));
+    expect(useGameStore.getState().settings.frameRateLimit).toBe(60);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Low' }));
+    expect(useGameStore.getState().settings.frameRateLimit).toBe(30);
+  });
 });

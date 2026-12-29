@@ -103,6 +103,24 @@ export const PLANETS_ORBIT_LINE_FADE_DURATION_SECONDS = 1.5;
 export const PLANETS_ORBIT_LINE_INTERSTELLAR_FADE_DURATION_SECONDS = 1.5;
 
 /**
+ * Forward lookahead duration for Newtonian Comet predicted trajectory arcs
+ * Unit: physics seconds. Constraints: must be positive.
+ */
+export const PLANETS_ORBIT_LINE_COMET_PREDICTION_DURATION_SECONDS = 1.0;
+
+/**
+ * Normalized arc fraction used for the short smoothstep fade-in right at the Comet head
+ * Unit: ratio. Constraints: range [0, 0.5).
+ */
+export const PLANETS_ORBIT_LINE_COMET_HEAD_FADE_RATIO = 0.04;
+
+/**
+ * Normalized arc fraction where smoothstep fade-out toward the predicted tip begins
+ * Unit: ratio. Constraints: range (0, 1).
+ */
+export const PLANETS_ORBIT_LINE_COMET_FADE_START_RATIO = 0.25;
+
+/**
  * Configuration for the cel-shaded planet surface shader
  * Controls color bands, sharpness, shading, and rim light effects.
  */

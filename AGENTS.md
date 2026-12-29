@@ -5,6 +5,7 @@
 ### Core Mandates
 
 -   **Strict Adherence:** Always perform exactly what is requested. Do not initiate unrequested tasks, refactoring, or "cleanup" once the original request is complete.
+-   **Performance Preservation:** Always keep performance in mind and NEVER regress on existing performance fixes or optimizations (e.g., zero-allocation hot paths, scratchpad vectors, InstancedMesh compaction, throttling budgets, ref-based imperative updates, and Web Worker offloading documented in [docs/architecture.md](docs/architecture.md)).
 -   **Security:** NEVER log, print, or commit secrets, API keys, or sensitive credentials.
 -   **Source Control:** Only run read-only Git commands (e.g., `git status`, `git diff`, `git log`). NEVER run state-changing Git commands, stage files, commit changes, or modify branches or history.
 -   **Commit Messages:** Follow Conventional Commits, keep the subject line to at most 50 characters, wrap body lines at 72 characters, and include a `Co-authored-by:` trailer for AI-assisted commits.

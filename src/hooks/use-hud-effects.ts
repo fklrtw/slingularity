@@ -10,6 +10,7 @@ import {
   HUD_VELOCITY_ARC_LENGTH,
 } from '../components/ui/hud.config';
 import { DIFFICULTY_SCORING_SCORE_CRITICAL_THRESHOLD } from '../difficulty.config';
+import type { CelestialBodyData } from '../entities/planet';
 import type { SystemRefData } from '../entities/solar-system';
 import { SOLAR_SYSTEM_VELOCITY_MAX } from '../entities/solar-system.config';
 import { useGameStore } from '../store';
@@ -114,6 +115,7 @@ export interface UseHudEffectsProps {
     scoreRef: React.RefObject<HTMLDivElement | null>;
     distanceRef: React.RefObject<HTMLDivElement | null>;
     sunBarRef: React.RefObject<HTMLDivElement | null>;
+    planetMarkersRef?: React.RefObject<HTMLDivElement | null>;
     spaceshipMarkerRef: React.RefObject<HTMLDivElement | null>;
     velocityArcRef: React.RefObject<SVGPathElement | null>;
     velocityTextRef: React.RefObject<HTMLDivElement | null>;
@@ -125,6 +127,20 @@ export interface UseHudEffectsProps {
 
 // reusable fallback origin vector to avoid per-frame allocations
 const zeroVector = new Vector3(0, 0, 0);
+
+/**
+ * Cached DOM entry for a single planet marker on the sun expansion gauge
+ */
+interface PlanetMarkerEntry {
+  /** index of the planet inside systemRef.current.planets */
+  planetIndex: number;
+  /** DOM node rendered inside the planet markers container */
+  element: HTMLDivElement;
+  /** last applied horizontal percentage to skip redundant style writes */
+  lastLeftPercent: number;
+  /** last applied annihilation state to skip redundant class toggles */
+  lastAnnihilated: boolean;
+}
 
 /**
  * Manages high-frequency UI updates for the HUD
@@ -152,11 +168,14 @@ export function useHudEffects({
     let currentFramesPerSecond = 0;
     let lastCockpitOpacity = 1;
     let cachedCockpitRect: CockpitBoundingRect | null = null;
+    let previousPlanetsReference: CelestialBodyData[] | null = null;
+    let planetMarkerEntries: PlanetMarkerEntry[] = [];
 
     const {
       scoreRef,
       distanceRef,
       sunBarRef,
+      planetMarkersRef,
       spaceshipMarkerRef,
       velocityArcRef,
       velocityTextRef,
@@ -255,6 +274,77 @@ export function useHudEffects({
         }
       }
 
+      // update per-planet position markers along the sun expansion gauge
+      if (planetMarkersRef?.current) {
+        const planets = systemRef?.current?.planets ?? null;
+
+        // rebuild marker DOM nodes only when the level planet array reference changes
+        if (planets !== previousPlanetsReference) {
+          planetMarkersRef.current.replaceChildren();
+          planetMarkerEntries = [];
+
+          if (planets) {
+            for (let planetIndex = 0; planetIndex < planets.length; planetIndex++) {
+              const planet = planets[planetIndex];
+              // exclude the sun and Comets so only mission planets appear on the gauge
+              if (!planet.isPlanet) {
+                continue;
+              }
+
+              const markerElement = document.createElement('div');
+              markerElement.className = 'hud-planet-marker';
+              markerElement.dataset.planetIndex = String(planetIndex);
+              if (planet.color) {
+                markerElement.style.background = planet.color;
+                markerElement.style.boxShadow = `0 0 4px ${planet.color}`;
+              }
+
+              planetMarkersRef.current.appendChild(markerElement);
+              planetMarkerEntries.push({
+                planetIndex,
+                element: markerElement,
+                lastLeftPercent: Number.NaN,
+                lastAnnihilated: false,
+              });
+            }
+          }
+
+          previousPlanetsReference = planets;
+        }
+
+        // sync each marker's horizontal position and annihilation opacity
+        for (let entryIndex = 0; entryIndex < planetMarkerEntries.length; entryIndex++) {
+          const markerEntry = planetMarkerEntries[entryIndex];
+          const planet = planets?.[markerEntry.planetIndex];
+
+          if (!planet || effectivePortalDistance <= 0) {
+            markerEntry.element.style.display = 'none';
+            continue;
+          }
+
+          const planetDistance = planet.position.distanceTo(APP_SUN_POS);
+          const planetPercent = Math.min(
+            100,
+            Math.max(0, (planetDistance / effectivePortalDistance) * 100),
+          );
+          markerEntry.element.style.display = 'block';
+
+          if (
+            Number.isNaN(markerEntry.lastLeftPercent) ||
+            Math.abs(planetPercent - markerEntry.lastLeftPercent) >= 0.05
+          ) {
+            markerEntry.element.style.left = `${planetPercent.toFixed(2)}%`;
+            markerEntry.lastLeftPercent = planetPercent;
+          }
+
+          const isAnnihilated = Boolean(state.annihilatedPlanets?.has(markerEntry.planetIndex));
+          if (isAnnihilated !== markerEntry.lastAnnihilated) {
+            markerEntry.element.classList.toggle('hud-planet-marker--annihilated', isAnnihilated);
+            markerEntry.lastAnnihilated = isAnnihilated;
+          }
+        }
+      }
+
       // compute velocity ratio and spectrum color once for arc glow and numeric readout
       const velocityPercent = Math.min(
         100,
@@ -325,7 +415,9 @@ export function useHudEffects({
         const portalPosition = state.portalPosition || zeroVector;
         const portalPositionText = `(${Math.round(portalPosition.x)}, ${Math.round(portalPosition.y)})`;
         const renderStats = renderStatsRef?.current;
-        const renderStatsText = `Calls: ${renderStats ? renderStats.calls : 0}<br/>Triangles: ${renderStats ? renderStats.triangles : 0}<br/>Geometries: ${renderStats ? renderStats.geometries : 0}<br/>Programs: ${renderStats ? renderStats.programs : 0}`;
+        const cpuTimeMsText = (renderStats ? renderStats.cpuTimeMs : 0).toFixed(1);
+        const frameTimeMsText = (renderStats ? renderStats.frameTimeMs : 0).toFixed(1);
+        const renderStatsText = `CPU: ${cpuTimeMsText}ms | Frame: ${frameTimeMsText}ms<br/>Calls: ${renderStats ? renderStats.calls : 0}<br/>Triangles: ${renderStats ? renderStats.triangles : 0}<br/>Geometries: ${renderStats ? renderStats.geometries : 0}<br/>Programs: ${renderStats ? renderStats.programs : 0}`;
         const flagsText = `gameStarted: ${state.gameStarted}<br/>levelFinished: ${state.levelFinished}<br/>isDying: ${state.isDying}<br/>isFinishing: ${state.isFinishing}<br/>gameOver: ${state.gameOver}<br/>isPortalAnnihilated: ${state.isPortalAnnihilated}<br/>settingsMenuOpen: ${state.settingsMenuOpen}`;
 
         const demoPlan = systemRef?.current?.demoPlan;
@@ -370,6 +462,7 @@ export function useHudEffects({
     return () => {
       cancelAnimationFrame(animationFrameId);
       window.removeEventListener('resize', measureCockpitBarRect);
+      planetMarkersRef?.current?.replaceChildren();
     };
   }, [
     scoreColorScale,

@@ -673,5 +673,49 @@ describe('useSpaceshipPhysics', () => {
       expect(result.current.velRef.current.x).toBeCloseTo(expectedWorldVelocity.x, 1);
       expect(result.current.velRef.current.y).toBeCloseTo(expectedWorldVelocity.y, 1);
     });
+
+    it('should re-attach stepSpaceshipPhysics when systemRef.current is replaced after mount', () => {
+      renderHook(() =>
+        useSpaceshipPhysics({
+          initialPosition: new Vector3(100, 0, 0),
+          initialVelocity: new Vector3(0, 10, 0),
+          initialOrbitDirection: 1,
+          systemRef,
+          spaceshipRef,
+          resetCounter: 1,
+        }),
+      );
+
+      // simulate App useEffect replacing systemRef.current with fresh system data
+      const freshSystemData = {
+        ...systemRef.current,
+        counter: 1,
+        stepSpaceshipPhysics: null,
+      } as SystemRefData;
+      systemRef.current = freshSystemData;
+
+      frameCallback({} as unknown as FiberType.RootState, 0.016);
+      expect(typeof freshSystemData.stepSpaceshipPhysics).toBe('function');
+    });
+
+    it('should not clear a newer stepSpaceshipPhysics callback when an older instance unmounts', () => {
+      const { unmount } = renderHook(() =>
+        useSpaceshipPhysics({
+          initialPosition: new Vector3(100, 0, 0),
+          initialVelocity: new Vector3(0, 10, 0),
+          initialOrbitDirection: 1,
+          systemRef,
+          spaceshipRef,
+          resetCounter: 0,
+        }),
+      );
+
+      const newerCallback = vi.fn();
+      systemRef.current.stepSpaceshipPhysics = newerCallback;
+
+      unmount();
+
+      expect(systemRef.current.stepSpaceshipPhysics).toBe(newerCallback);
+    });
   });
 });
