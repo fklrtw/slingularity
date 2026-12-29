@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/fklrtw/slingularity/compare/slingularity-v0.2.0...slingularity-v0.2.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **tests:** raise demo simulation test timeouts ([2c78266](https://github.com/fklrtw/slingularity/commit/2c78266c017760ca1b466dc3e5f234c97a9652f5))
+
 ## [0.2.0](https://github.com/fklrtw/slingularity/compare/slingularity-v0.1.0...slingularity-v0.2.0) (2026-12-28)
 
 
