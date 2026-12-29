@@ -14,6 +14,7 @@ import {
   CAMERA_FOV,
   CAMERA_LOOKAHEAD_ATMOSPHERE_MULTIPLIER,
   CAMERA_MAX_DIST,
+  CAMERA_MAX_SMOOTHING_DELTA_SECONDS,
   CAMERA_SPEED_ZOOM_MAX_ADD_DIST,
   CAMERA_SPEED_ZOOM_MAX_VELOCITY,
   CAMERA_SPEED_ZOOM_MIN_VELOCITY,
@@ -76,9 +77,61 @@ const _midpoint = new Vector3();
 const _effectiveTarget = new Vector3();
 const _targetCenter = new Vector3();
 const _vUp = new Vector3();
+const _interpolatedPortalPosition = new Vector3();
+const _interpolatedNextTargetPosition = new Vector3();
+const _interpolatedFollowingTargetPosition = new Vector3();
 
 /** precomputed tangent of half the vertical field of view */
 const CAMERA_TAN_HALF_FOV = Math.tan((CAMERA_FOV * Math.PI) / 360);
+
+/**
+ * Converts a 60 FPS per-frame lerp factor into a frame-rate-independent smoothing alpha
+ *
+ * Ensures camera glide speed stays identical across 30 Hz, 60 Hz, 120 Hz, and jittery frames
+ * using exponential decay calibrated to a 1/60s baseline.
+ * @param baseAlphaAtSixtyFps - smoothing factor tuned for a 60 FPS frame interval
+ * @param deltaSeconds - elapsed wall-clock time since the previous rendered frame in seconds
+ */
+export function computeFrameRateIndependentAlpha(
+  baseAlphaAtSixtyFps: number,
+  deltaSeconds: number,
+): number {
+  if (baseAlphaAtSixtyFps >= 1) {
+    return 1;
+  }
+  if (baseAlphaAtSixtyFps <= 0) {
+    return 0;
+  }
+
+  const effectiveDeltaSeconds =
+    Number.isFinite(deltaSeconds) && deltaSeconds > 0
+      ? Math.min(deltaSeconds, CAMERA_MAX_SMOOTHING_DELTA_SECONDS)
+      : 1 / 60;
+  return 1 - (1 - baseAlphaAtSixtyFps) ** (effectiveDeltaSeconds * 60);
+}
+
+/**
+ * Resolves a celestial body's render-interpolated world position without allocations
+ * @param systemData - shared solar system simulation reference
+ * @param planetIndex - index of the body in `systemData.planets`
+ * @param targetVector - scratchpad vector written when interpolating between physics ticks
+ */
+function resolveInterpolatedBodyPosition(
+  systemData: SystemRefData,
+  planetIndex: number,
+  targetVector: Vector3,
+): Vector3 {
+  const planet = systemData.planets[planetIndex];
+  if (systemData.isFixedTimestepDriven && systemData.previousPlanetPositions?.[planetIndex]) {
+    targetVector.lerpVectors(
+      systemData.previousPlanetPositions[planetIndex],
+      planet.position,
+      systemData.physicsAlpha ?? 1,
+    );
+    return targetVector;
+  }
+  return planet.position;
+}
 
 /**
  * Computes extra camera Z distance based on the Spaceship's current absolute velocity
@@ -221,7 +274,7 @@ export function useCameraEffects({
   const smoothUpRef = useRef(new Vector3(0, 1, 0));
   const lastResetRef = useRef(resetCounter);
 
-  useFrame(() => {
+  useFrame((_state, delta) => {
     // ensure refs are in sync with the current store state
     if (!systemRef.current || systemRef.current.counter !== resetCounter) {
       return;
@@ -239,9 +292,28 @@ export function useCameraEffects({
       isLoadingLevel,
       lastPlanetIndex,
       orbitingPlanetIndex,
-      portalPosition,
+      portalPosition: storePortalPosition,
       velocity,
     } = useGameStore.getState();
+
+    // prefer interpolated live portal ref over the 15 Hz throttled store snapshot
+    const systemData = systemRef.current;
+    let portalPosition: Vector3 = storePortalPosition;
+    if (
+      systemData.portalPosition &&
+      (systemData.isFixedTimestepDriven || systemData.portalPosition.lengthSq() > 0)
+    ) {
+      if (systemData.isFixedTimestepDriven && systemData.previousPortalPosition) {
+        _interpolatedPortalPosition.lerpVectors(
+          systemData.previousPortalPosition,
+          systemData.portalPosition,
+          systemData.physicsAlpha ?? 1,
+        );
+        portalPosition = _interpolatedPortalPosition;
+      } else {
+        portalPosition = systemData.portalPosition;
+      }
+    }
 
     // snap immediately on level change to prevent panning from old position
     const isNewLevel = lastResetRef.current !== resetCounter;
@@ -283,7 +355,11 @@ export function useCameraEffects({
         const planetDist = planet.position.distanceTo(APP_SUN_POS);
         // find first planet that is beyond the spaceship's current radial progress
         if (planetDist > shipDist - skipBuffer) {
-          nextTargetPosition = planet.position;
+          nextTargetPosition = resolveInterpolatedBodyPosition(
+            systemData,
+            planetIndex,
+            _interpolatedNextTargetPosition,
+          );
           nextTargetIndex = planetIndex;
           nextTargetPlanet = planet;
           break;
@@ -307,11 +383,15 @@ export function useCameraEffects({
           ) {
             continue;
           }
-          followingTargetPosition = candidatePlanet.position;
+          followingTargetPosition = resolveInterpolatedBodyPosition(
+            systemData,
+            planetIndex,
+            _interpolatedFollowingTargetPosition,
+          );
           break;
         }
 
-        const distanceToApproachedPlanet = shipPosition.distanceTo(nextTargetPlanet.position);
+        const distanceToApproachedPlanet = shipPosition.distanceTo(nextTargetPosition);
         const blendStartDistance =
           nextTargetPlanet.atmosphereRadius * CAMERA_LOOKAHEAD_ATMOSPHERE_MULTIPLIER;
         const blendEndDistance = nextTargetPlanet.atmosphereRadius;
@@ -330,9 +410,7 @@ export function useCameraEffects({
             ),
           );
           const lookaheadBlend = rawBlend * rawBlend * (3 - 2 * rawBlend);
-          _effectiveTarget
-            .copy(nextTargetPlanet.position)
-            .lerp(followingTargetPosition, lookaheadBlend);
+          _effectiveTarget.copy(nextTargetPosition).lerp(followingTargetPosition, lookaheadBlend);
           nextTargetPosition = _effectiveTarget;
         }
       }
@@ -469,7 +547,9 @@ export function useCameraEffects({
 
     // independently lerp speed-based zoom offset so velocity changes glide without swinging
     const targetSpeedZoomOffset = computeSpeedZoomOffset(velocity);
-    const speedZoomLerpAlpha = isNewLevel ? 1.0 : CAMERA_SPEED_ZOOM_SMOOTHING;
+    const speedZoomLerpAlpha = isNewLevel
+      ? 1.0
+      : computeFrameRateIndependentAlpha(CAMERA_SPEED_ZOOM_SMOOTHING, delta);
     smoothSpeedZoomOffsetRef.current +=
       (targetSpeedZoomOffset - smoothSpeedZoomOffsetRef.current) * speedZoomLerpAlpha;
 
@@ -479,12 +559,8 @@ export function useCameraEffects({
     // enforce shared maximum zoom-out cap so gameplay remains legible
     targetDistance = Math.min(targetDistance, CAMERA_MAX_DIST);
 
-    // apply smoothing interpolations
-    let lerpAlpha = config.smoothing;
-    if (isNewLevel) {
-      // snap immediately on level load
-      lerpAlpha = 1.0;
-    }
+    // apply frame-rate-independent smoothing interpolations
+    const lerpAlpha = isNewLevel ? 1.0 : computeFrameRateIndependentAlpha(config.smoothing, delta);
 
     smoothCenterRef.current.lerp(_targetCenter, lerpAlpha);
 
@@ -516,9 +592,12 @@ export function useCameraEffects({
     // use faster asymmetric zoom-out instead of a 1-frame snap when revealing a new target
     const zoomLerpAlpha = isNewLevel
       ? 1.0
-      : desiredDistance > smoothDistRef.current
-        ? Math.max(lerpAlpha, CAMERA_ZOOM_OUT_SMOOTHING)
-        : lerpAlpha;
+      : computeFrameRateIndependentAlpha(
+          desiredDistance > smoothDistRef.current
+            ? Math.max(config.smoothing, CAMERA_ZOOM_OUT_SMOOTHING)
+            : config.smoothing,
+          delta,
+        );
     smoothDistRef.current += (desiredDistance - smoothDistRef.current) * zoomLerpAlpha;
     smoothDistRef.current = Math.min(smoothDistRef.current, CAMERA_MAX_DIST);
 

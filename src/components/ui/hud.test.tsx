@@ -495,6 +495,7 @@ describe('Hud component', () => {
           programs: 9,
           cpuTimeMs: 3.4,
           frameTimeMs: 16.7,
+          maxFrameTimeMs: 24.5,
         },
       };
 
@@ -507,7 +508,7 @@ describe('Hud component', () => {
       const copiedText = writeTextSpy.mock.calls[0]?.[0] as string;
       expect(copiedText).toContain('Level: 15 (987 planets)');
       expect(copiedText).toContain('FPS: 0');
-      expect(copiedText).toContain('CPU: 3.4ms | Frame: 16.7ms');
+      expect(copiedText).toContain('CPU: 3.4ms | Frame: 16.7ms (max 24.5ms)');
       expect(copiedText).toContain('Calls: 2400');
       expect(copiedText).toContain('Triangles: 120000');
       expect(copiedText).toContain('Geometries: 14');

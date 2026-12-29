@@ -3,6 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { useGameStore } from '../store';
 import {
+  RENDER_STATS_MAX_FRAME_WINDOW_MS,
   RENDER_STATS_MAX_VALID_FRAME_TIME_MS,
   RENDER_STATS_TIMING_SMOOTHING_ALPHA,
 } from './use-render-stats.config';
@@ -23,6 +24,8 @@ export interface RenderStatsSnapshot {
   cpuTimeMs: number;
   /** Smoothed total wall-clock time between consecutive rendered frames in milliseconds */
   frameTimeMs: number;
+  /** Worst single frame interval observed over the recent rolling window in milliseconds */
+  maxFrameTimeMs: number;
 }
 
 /**
@@ -40,6 +43,9 @@ export function useRenderStats(renderStatsRef?: React.RefObject<RenderStatsSnaps
   const isDebug = useGameStore((state) => state.isDebug);
   const previousFrameStartTimestampMsRef = useRef<number | null>(null);
   const activeFrameStartTimestampMsRef = useRef<number | null>(null);
+  const currentWindowMaxFrameTimeMsRef = useRef(0);
+  const previousWindowMaxFrameTimeMsRef = useRef(0);
+  const maxFrameWindowStartTimestampMsRef = useRef<number | null>(null);
 
   // hoisted callback avoids allocating a new closure on every rendered frame
   const measureCpuFrameEnd = useCallback(() => {
@@ -58,9 +64,16 @@ export function useRenderStats(renderStatsRef?: React.RefObject<RenderStatsSnaps
   }, [renderStatsRef]);
 
   useEffect(() => {
-    if (!isDebug || !renderer?.info) {
+    const resetTimingState = () => {
       previousFrameStartTimestampMsRef.current = null;
       activeFrameStartTimestampMsRef.current = null;
+      currentWindowMaxFrameTimeMsRef.current = 0;
+      previousWindowMaxFrameTimeMsRef.current = 0;
+      maxFrameWindowStartTimestampMsRef.current = null;
+    };
+
+    if (!isDebug || !renderer?.info) {
+      resetTimingState();
       return;
     }
 
@@ -70,8 +83,7 @@ export function useRenderStats(renderStatsRef?: React.RefObject<RenderStatsSnaps
 
     return () => {
       renderer.info.autoReset = previousAutoReset;
-      previousFrameStartTimestampMsRef.current = null;
-      activeFrameStartTimestampMsRef.current = null;
+      resetTimingState();
     };
   }, [renderer, isDebug]);
 
@@ -93,6 +105,29 @@ export function useRenderStats(renderStatsRef?: React.RefObject<RenderStatsSnaps
             ? frameIntervalMs
             : statsTarget.frameTimeMs +
               (frameIntervalMs - statsTarget.frameTimeMs) * RENDER_STATS_TIMING_SMOOTHING_ALPHA;
+
+        // track peak frame interval across two alternating windows so spikes remain readable
+        if (maxFrameWindowStartTimestampMsRef.current === null) {
+          maxFrameWindowStartTimestampMsRef.current = frameStartTimestampMs;
+          currentWindowMaxFrameTimeMsRef.current = frameIntervalMs;
+        } else if (
+          frameStartTimestampMs - maxFrameWindowStartTimestampMsRef.current >=
+          RENDER_STATS_MAX_FRAME_WINDOW_MS
+        ) {
+          previousWindowMaxFrameTimeMsRef.current = currentWindowMaxFrameTimeMsRef.current;
+          currentWindowMaxFrameTimeMsRef.current = frameIntervalMs;
+          maxFrameWindowStartTimestampMsRef.current = frameStartTimestampMs;
+        } else {
+          currentWindowMaxFrameTimeMsRef.current = Math.max(
+            currentWindowMaxFrameTimeMsRef.current,
+            frameIntervalMs,
+          );
+        }
+
+        statsTarget.maxFrameTimeMs = Math.max(
+          previousWindowMaxFrameTimeMsRef.current,
+          currentWindowMaxFrameTimeMsRef.current,
+        );
       }
     }
 

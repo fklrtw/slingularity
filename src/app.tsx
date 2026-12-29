@@ -225,6 +225,7 @@ export default function App() {
     programs: 0,
     cpuTimeMs: 0,
     frameTimeMs: 0,
+    maxFrameTimeMs: 0,
   });
   const containerRef = useRef<HTMLDivElement>(null);
 

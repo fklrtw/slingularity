@@ -33,6 +33,12 @@ export const CAMERA_MAX_DIST = 4000;
 export const CAMERA_FAR_DEPTH_MARGIN = 4000;
 
 /**
+ * Maximum frame delta time accepted by camera smoothing in seconds
+ * Unit: seconds. Keeps 30 FPS frames unclamped while preventing jumps after tab pauses.
+ */
+export const CAMERA_MAX_SMOOTHING_DELTA_SECONDS = 0.1;
+
+/**
  * Fallback camera distance used when target bounds cannot be computed
  * Unit: game units.
  */

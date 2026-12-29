@@ -20,6 +20,7 @@ import {
 import type { SystemRefData } from '../entities/solar-system';
 import { type GameState, useGameStore } from '../store';
 import {
+  computeFrameRateIndependentAlpha,
   type OffscreenTargetIndicatorState,
   type SpaceshipScreenPositionState,
   useCameraEffects,
@@ -1268,5 +1269,75 @@ describe('useCameraEffects', () => {
     frameCallback({} as unknown as FiberType.RootState, 0.016);
 
     expect(spaceshipScreenPositionRef.current.visible).toBe(false);
+  });
+
+  it('should convert 60 FPS smoothing factors into frame-rate-independent alphas', () => {
+    const baseAlpha = 0.06;
+    expect(computeFrameRateIndependentAlpha(baseAlpha, 1 / 60)).toBeCloseTo(baseAlpha, 8);
+    expect(computeFrameRateIndependentAlpha(0, 0.05)).toBe(0);
+    expect(computeFrameRateIndependentAlpha(1, 0.008)).toBe(1);
+
+    // two 120 Hz steps must yield the exact same decay as one 60 Hz step
+    const alpha120 = computeFrameRateIndependentAlpha(baseAlpha, 1 / 120);
+    const remainingAfterTwo120Steps = (1 - alpha120) ** 2;
+    expect(1 - remainingAfterTwo120Steps).toBeCloseTo(baseAlpha, 8);
+
+    // one 30 Hz step must yield the exact same decay as two 60 Hz steps
+    const alpha30 = computeFrameRateIndependentAlpha(baseAlpha, 1 / 30);
+    expect(alpha30).toBeCloseTo(1 - (1 - baseAlpha) ** 2, 8);
+  });
+
+  it('should interpolate systemRef portalPosition using physicsAlpha instead of reading the throttled store snapshot', () => {
+    const interpolatedSystemRef = {
+      current: {
+        planets: [{ isSun: true, position: new Vector3(0, 0, 0) }],
+        counter: 1,
+        isFixedTimestepDriven: true,
+        physicsAlpha: 0.5,
+        portalPosition: new Vector3(0, 200, 0),
+        previousPortalPosition: new Vector3(0, 100, 0),
+        previousPlanetPositions: [new Vector3(0, 0, 0)],
+      },
+    } as unknown as RefObject<SystemRefData>;
+
+    const interpolatedShipRef = {
+      current: {
+        position: new Vector3(0, 50, 0),
+        quaternion: new Quaternion(),
+        userData: { resetCounter: 1 },
+      },
+    } as unknown as RefObject<Mesh>;
+
+    const state = {
+      annihilatedPlanets: new Set<number>(),
+      isFinishing: false,
+      // stale 15 Hz store portal position intentionally far away from live ref
+      portalPosition: new Vector3(0, 9999, 0),
+      resetCounter: 1,
+      settings: { cameraMode: 'heliocentric', sfxVolume: 1.0, musicVolume: 1.0 },
+    } as unknown as GameState;
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(state),
+    );
+    (useGameStore as any).__mockState = state;
+
+    const { rerender } = renderHook(() =>
+      useCameraEffects({ spaceshipRef: interpolatedShipRef, systemRef: interpolatedSystemRef }),
+    );
+    // force snap on first frame using interpolated portal at (0, 150, 0)
+    const nextState = { ...state, resetCounter: 2 } as unknown as GameState;
+    interpolatedSystemRef.current.counter = 2;
+    interpolatedShipRef.current!.userData.resetCounter = 2;
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(nextState),
+    );
+    (useGameStore as any).__mockState = nextState;
+
+    rerender();
+    frameCallback({} as unknown as FiberType.RootState, 1 / 60);
+
+    // midpoint of ship (0, 50) and interpolated portal (0, 150) is (0, 100)
+    expect(mockCamera.position.x).toBeCloseTo(0, 5);
+    expect(mockCamera.position.y).toBeCloseTo(100, 5);
   });
 });

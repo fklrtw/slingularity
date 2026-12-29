@@ -9,3 +9,8 @@ export const RENDER_STATS_TIMING_SMOOTHING_ALPHA = 0.15;
  * Rejects multi-second stalls caused by tab backgrounding or debugger pauses.
  */
 export const RENDER_STATS_MAX_VALID_FRAME_TIME_MS = 1000;
+
+/**
+ * Rolling window duration in milliseconds used to track the worst single frame interval
+ */
+export const RENDER_STATS_MAX_FRAME_WINDOW_MS = 1000;

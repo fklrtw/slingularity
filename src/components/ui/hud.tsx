@@ -118,7 +118,7 @@ export function formatDebugStatsSummary(params: {
   return [
     `Level: ${level} (${totalPlanets} planets)`,
     `FPS: ${framesPerSecond}`,
-    `CPU: ${renderStats.cpuTimeMs.toFixed(1)}ms | Frame: ${renderStats.frameTimeMs.toFixed(1)}ms`,
+    `CPU: ${renderStats.cpuTimeMs.toFixed(1)}ms | Frame: ${renderStats.frameTimeMs.toFixed(1)}ms (max ${renderStats.maxFrameTimeMs.toFixed(1)}ms)`,
     `Calls: ${renderStats.calls}`,
     `Triangles: ${renderStats.triangles}`,
     `Geometries: ${renderStats.geometries}`,
@@ -203,6 +203,7 @@ export function Hud({
       programs: 0,
       cpuTimeMs: 0,
       frameTimeMs: 0,
+      maxFrameTimeMs: 0,
     };
 
     const summaryText = formatDebugStatsSummary({

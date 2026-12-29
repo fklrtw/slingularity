@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type GameState, useGameStore } from '../store';
 import { type RenderStatsSnapshot, useRenderStats } from './use-render-stats';
 import {
+  RENDER_STATS_MAX_FRAME_WINDOW_MS,
   RENDER_STATS_MAX_VALID_FRAME_TIME_MS,
   RENDER_STATS_TIMING_SMOOTHING_ALPHA,
 } from './use-render-stats.config';
@@ -53,6 +54,7 @@ describe('useRenderStats', () => {
     programs: 0,
     cpuTimeMs: 0,
     frameTimeMs: 0,
+    maxFrameTimeMs: 0,
   });
 
   const setDebugMode = (isDebug: boolean) => {
@@ -89,7 +91,7 @@ describe('useRenderStats', () => {
     expect(mockRenderer.info.reset).toHaveBeenCalledTimes(1);
   });
 
-  it('should measure and smooth cpuTimeMs and frameTimeMs while ignoring long pauses', async () => {
+  it('should measure and smooth cpuTimeMs, frameTimeMs, and rolling maxFrameTimeMs while ignoring long pauses', async () => {
     setDebugMode(true);
     let currentTimestampMs = 100;
     const performanceNowSpy = vi
@@ -105,6 +107,7 @@ describe('useRenderStats', () => {
       currentTimestampMs = 104;
       await Promise.resolve();
       expect(renderStatsRef.current.frameTimeMs).toBe(0);
+      expect(renderStatsRef.current.maxFrameTimeMs).toBe(0);
       expect(renderStatsRef.current.cpuTimeMs).toBeCloseTo(4, 5);
 
       // frame 2: 20 ms frame interval and 6 ms CPU work
@@ -113,23 +116,40 @@ describe('useRenderStats', () => {
       currentTimestampMs = 126;
       await Promise.resolve();
       expect(renderStatsRef.current.frameTimeMs).toBeCloseTo(20, 5);
+      expect(renderStatsRef.current.maxFrameTimeMs).toBeCloseTo(20, 5);
       expect(renderStatsRef.current.cpuTimeMs).toBeCloseTo(
         4 + (6 - 4) * RENDER_STATS_TIMING_SMOOTHING_ALPHA,
         5,
       );
 
-      // frame 3: 30 ms frame interval smooths frameTimeMs
+      // frame 3: 30 ms frame interval smooths frameTimeMs and raises maxFrameTimeMs
       currentTimestampMs = 150;
       capturedFrameCallback?.({ gl: mockRenderer });
       currentTimestampMs = 156;
       await Promise.resolve();
       const expectedSmoothedFrameTimeMs = 20 + (30 - 20) * RENDER_STATS_TIMING_SMOOTHING_ALPHA;
       expect(renderStatsRef.current.frameTimeMs).toBeCloseTo(expectedSmoothedFrameTimeMs, 5);
+      expect(renderStatsRef.current.maxFrameTimeMs).toBeCloseTo(30, 5);
 
       // frame 4: multi-second background pause exceeds max valid interval and is ignored
       currentTimestampMs = 150 + RENDER_STATS_MAX_VALID_FRAME_TIME_MS + 500;
       capturedFrameCallback?.({ gl: mockRenderer });
       expect(renderStatsRef.current.frameTimeMs).toBeCloseTo(expectedSmoothedFrameTimeMs, 5);
+      expect(renderStatsRef.current.maxFrameTimeMs).toBeCloseTo(30, 5);
+
+      // frame 5: advance into a new window; previous 30 ms spike remains visible during rollover
+      const windowRolloverStartMs = currentTimestampMs;
+      currentTimestampMs = windowRolloverStartMs + 16;
+      capturedFrameCallback?.({ gl: mockRenderer });
+      expect(renderStatsRef.current.maxFrameTimeMs).toBeCloseTo(30, 5);
+
+      // advance through two full windows of steady 16 ms frames so the old 30 ms spike rolls out
+      const totalSteadyFrames = Math.ceil((RENDER_STATS_MAX_FRAME_WINDOW_MS * 2) / 16) + 2;
+      for (let frameIndex = 0; frameIndex < totalSteadyFrames; frameIndex++) {
+        currentTimestampMs += 16;
+        capturedFrameCallback?.({ gl: mockRenderer });
+      }
+      expect(renderStatsRef.current.maxFrameTimeMs).toBeCloseTo(16, 5);
     } finally {
       performanceNowSpy.mockRestore();
     }
@@ -164,6 +184,7 @@ describe('useRenderStats', () => {
         programs: 4,
         cpuTimeMs: 5,
         frameTimeMs: 16,
+        maxFrameTimeMs: 18,
       },
     };
 
@@ -179,6 +200,7 @@ describe('useRenderStats', () => {
       programs: 4,
       cpuTimeMs: 5,
       frameTimeMs: 16,
+      maxFrameTimeMs: 18,
     });
     expect(mockRenderer.info.reset).not.toHaveBeenCalled();
   });
@@ -194,6 +216,7 @@ describe('useRenderStats', () => {
         programs: 5,
         cpuTimeMs: 0,
         frameTimeMs: 0,
+        maxFrameTimeMs: 0,
       },
     };
 

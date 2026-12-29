@@ -417,7 +417,8 @@ export function useHudEffects({
         const renderStats = renderStatsRef?.current;
         const cpuTimeMsText = (renderStats ? renderStats.cpuTimeMs : 0).toFixed(1);
         const frameTimeMsText = (renderStats ? renderStats.frameTimeMs : 0).toFixed(1);
-        const renderStatsText = `CPU: ${cpuTimeMsText}ms | Frame: ${frameTimeMsText}ms<br/>Calls: ${renderStats ? renderStats.calls : 0}<br/>Triangles: ${renderStats ? renderStats.triangles : 0}<br/>Geometries: ${renderStats ? renderStats.geometries : 0}<br/>Programs: ${renderStats ? renderStats.programs : 0}`;
+        const maxFrameTimeMsText = (renderStats ? renderStats.maxFrameTimeMs : 0).toFixed(1);
+        const renderStatsText = `CPU: ${cpuTimeMsText}ms | Frame: ${frameTimeMsText}ms (max ${maxFrameTimeMsText}ms)<br/>Calls: ${renderStats ? renderStats.calls : 0}<br/>Triangles: ${renderStats ? renderStats.triangles : 0}<br/>Geometries: ${renderStats ? renderStats.geometries : 0}<br/>Programs: ${renderStats ? renderStats.programs : 0}`;
         const flagsText = `gameStarted: ${state.gameStarted}<br/>levelFinished: ${state.levelFinished}<br/>isDying: ${state.isDying}<br/>isFinishing: ${state.isFinishing}<br/>gameOver: ${state.gameOver}<br/>isPortalAnnihilated: ${state.isPortalAnnihilated}<br/>settingsMenuOpen: ${state.settingsMenuOpen}`;
 
         const demoPlan = systemRef?.current?.demoPlan;

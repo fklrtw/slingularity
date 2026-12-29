@@ -298,6 +298,7 @@ describe('useHudEffects', () => {
         programs: 8,
         cpuTimeMs: 3.4,
         frameTimeMs: 16.7,
+        maxFrameTimeMs: 24.5,
       },
     };
 
@@ -318,7 +319,7 @@ describe('useHudEffects', () => {
     animationFrameCallback(performance.now());
 
     const debugHtml = domRefs.debugRef.current.innerHTML;
-    expect(debugHtml).toContain('CPU: 3.4ms | Frame: 16.7ms');
+    expect(debugHtml).toContain('CPU: 3.4ms | Frame: 16.7ms (max 24.5ms)');
     expect(debugHtml).toContain('Calls: 1234');
     expect(debugHtml).toContain('Triangles: 56789');
     expect(debugHtml).toContain('Geometries: 12');
@@ -351,6 +352,7 @@ describe('useHudEffects', () => {
             programs: 2,
             cpuTimeMs: 0,
             frameTimeMs: 0,
+            maxFrameTimeMs: 0,
           },
         },
         scoreColorScale,
@@ -403,6 +405,7 @@ describe('useHudEffects', () => {
         programs: 5,
         cpuTimeMs: 0,
         frameTimeMs: 0,
+        maxFrameTimeMs: 0,
       },
     };
 
