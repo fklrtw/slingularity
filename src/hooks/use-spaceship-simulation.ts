@@ -48,7 +48,17 @@ export function useSpaceshipSimulation(props: UseSpaceshipSimulationProps) {
     resetCounter: props.resetCounter,
   });
 
-  const { shockwaveRef, spaceshipMeshRef, trailRef, laserPoints } = useSpaceshipEffects({
+  const {
+    shockwaveRef,
+    spaceshipMeshRef,
+    trailRef,
+    laserPoints,
+    boostIntensityRef,
+    boostEventCounterRef,
+    boostPlumesGroupRef,
+    boostPlumeOuterMaterialRef,
+    boostPlumeInnerMaterialRef,
+  } = useSpaceshipEffects({
     posRef,
     prevPosRef,
     velRef,
@@ -64,5 +74,10 @@ export function useSpaceshipSimulation(props: UseSpaceshipSimulationProps) {
     spaceshipMeshRef,
     laserPoints,
     trailRef,
+    boostIntensityRef,
+    boostEventCounterRef,
+    boostPlumesGroupRef,
+    boostPlumeOuterMaterialRef,
+    boostPlumeInnerMaterialRef,
   };
 }

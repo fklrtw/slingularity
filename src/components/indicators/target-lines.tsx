@@ -47,12 +47,15 @@ export function TargetLines({ systemData }: TargetLinesProps) {
   // reserve space for both active segments and simultaneously fading retired segments
   const maxConnections = Math.max(1, planets.length * 2);
 
-  // pre-allocate position and RGBA vertex color buffers once per level reset
+  // pre-allocate position, RGBA vertex color, and lineDistance buffers once per level reset
   const positionArray = useMemo(() => {
     return new Float32Array(maxConnections * 2 * 3);
   }, [maxConnections]);
   const colorArray = useMemo(() => {
     return new Float32Array(maxConnections * 2 * 4);
+  }, [maxConnections]);
+  const lineDistanceArray = useMemo(() => {
+    return new Float32Array(maxConnections * 2);
   }, [maxConnections]);
 
   // clear tracked fading segments whenever the level resets
@@ -206,6 +209,16 @@ export function TargetLines({ systemData }: TargetLinesProps) {
       positionArray[posIdx + 4] = segment.endY;
       positionArray[posIdx + 5] = segment.endZ;
 
+      // write per-segment line distances in place to avoid computeLineDistances() allocations
+      const distanceIdx = connectionCount * 2;
+      const segmentLength = Math.hypot(
+        segment.endX - segment.startX,
+        segment.endY - segment.startY,
+        segment.endZ - segment.startZ,
+      );
+      lineDistanceArray[distanceIdx] = 0;
+      lineDistanceArray[distanceIdx + 1] = segmentLength;
+
       const colorIdx = connectionCount * 8;
       colorArray[colorIdx] = redChannel;
       colorArray[colorIdx + 1] = greenChannel;
@@ -239,13 +252,13 @@ export function TargetLines({ systemData }: TargetLinesProps) {
       if (colorAttr) {
         colorAttr.needsUpdate = true;
       }
+      const lineDistanceAttr = geom.getAttribute('lineDistance');
+      if (lineDistanceAttr) {
+        lineDistanceAttr.needsUpdate = true;
+      }
     }
     if (typeof geom.setDrawRange === 'function') {
       geom.setDrawRange(0, connectionCount * 2);
-    }
-    // compute line distances on the LineSegments instance so LineDashedMaterial renders dashes
-    if (typeof lineSegmentsRef.current?.computeLineDistances === 'function') {
-      lineSegmentsRef.current.computeLineDistances();
     }
   });
 
@@ -254,10 +267,16 @@ export function TargetLines({ systemData }: TargetLinesProps) {
   }
 
   return (
-    <lineSegments name="target-lines" ref={lineSegmentsRef} frustumCulled={false}>
+    <lineSegments
+      name="target-lines"
+      ref={lineSegmentsRef}
+      frustumCulled={false}
+      matrixAutoUpdate={false}
+    >
       <bufferGeometry ref={geomRef}>
         <bufferAttribute attach="attributes-position" args={[positionArray, 3]} />
         <bufferAttribute attach="attributes-color" args={[colorArray, 4]} />
+        <bufferAttribute attach="attributes-lineDistance" args={[lineDistanceArray, 1]} />
       </bufferGeometry>
       <lineDashedMaterial
         vertexColors

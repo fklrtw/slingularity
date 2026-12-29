@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef } from 'react';
 import {
   AdditiveBlending,
   Color,
-  DodecahedronGeometry,
   Euler,
   type InstancedMesh,
   Matrix4,
+  NormalBlending,
   PlaneGeometry,
   Quaternion,
   Vector3,
@@ -24,6 +24,7 @@ import {
   ANNIHILATION_DEBRIS_CHUNK_SPEED_MAX,
   ANNIHILATION_DEBRIS_CHUNK_SPEED_MIN,
   ANNIHILATION_DEBRIS_CHUNK_SPIN_MAX,
+  ANNIHILATION_DEBRIS_CHUNK_Z_OFFSET,
   ANNIHILATION_DEBRIS_INHERITED_VELOCITY_FACTOR,
   ANNIHILATION_DEBRIS_PLANET_SPEED_FACTOR,
   ANNIHILATION_DEBRIS_SOLAR_WIND_SPEED,
@@ -37,6 +38,7 @@ import {
   ANNIHILATION_DEBRIS_SPARK_SPEED_MIN,
   ANNIHILATION_DEBRIS_SPARK_WIDTH,
 } from './annihilation-debris.config';
+import { SHARED_ORBITAL_DEBRIS_GEOMETRIES } from './orbital-debris-geometries';
 import type { SystemRefData } from './solar-system';
 import { SOLAR_SYSTEM_DT_MAX } from './solar-system.config';
 
@@ -57,6 +59,7 @@ export type AnnihilationDebrisKind = 'planet' | 'comet' | 'spaceship' | 'phase1-
  * @param primaryColorHex - Primary hex color of the Annihilated body
  * @param secondaryColorHex - Secondary hex color (rings, icy highlights, or thruster sparks)
  * @param kind - Debris burst category controlling chunk/spark counts
+ * @param impactSpeedScale - Optional collision energy multiplier scaling ejection speeds
  */
 export type EmitAnnihilationDebrisFn = (
   originX: number,
@@ -69,6 +72,7 @@ export type EmitAnnihilationDebrisFn = (
   primaryColorHex: string,
   secondaryColorHex: string,
   kind: AnnihilationDebrisKind,
+  impactSpeedScale?: number,
 ) => void;
 
 /**
@@ -142,7 +146,8 @@ export interface SpawnDebrisBurstParams {
 }
 
 // hoist shared geometries to module scope so GPU buffers are never reallocated on remount
-const sharedChunkGeometry = new DodecahedronGeometry(1, 0);
+// reuse the concave cratered rocky chunk geometry for realistic Annihilation fragments
+const sharedChunkGeometry = SHARED_ORBITAL_DEBRIS_GEOMETRIES[1];
 const sharedSparkGeometry = new PlaneGeometry(1, 1);
 
 // static scratchpads hoisted to module scope to eliminate per-frame allocations
@@ -281,11 +286,13 @@ export function spawnDebrisBurst(pool: DebrisPoolState, params: SpawnDebrisBurst
 
     pool.positions[vectorOffset] = originX + directionX * jitterDistance;
     pool.positions[vectorOffset + 1] = originY + directionY * jitterDistance;
-    pool.positions[vectorOffset + 2] = originZ;
+    // offset 3D chunks slightly toward the camera so they stay in front of the z = 0 mist cone
+    pool.positions[vectorOffset + 2] =
+      maxSpinRate > 0 ? originZ + ANNIHILATION_DEBRIS_CHUNK_Z_OFFSET : originZ;
 
     pool.velocities[vectorOffset] = directionX * ejectionSpeed + inheritedVelocityX;
     pool.velocities[vectorOffset + 1] = directionY * ejectionSpeed + inheritedVelocityY;
-    pool.velocities[vectorOffset + 2] = maxSpinRate > 0 ? (randomFn() * 2 - 1) * 4.0 : 0;
+    pool.velocities[vectorOffset + 2] = maxSpinRate > 0 ? randomFn() * 4.0 : 0;
 
     if (maxSpinRate > 0) {
       pool.rotations[vectorOffset] = randomFn() * Math.PI * 2;
@@ -431,12 +438,13 @@ export function AnnihilationDebris({ systemRef }: AnnihilationDebrisProps) {
       primaryColorHex,
       secondaryColorHex,
       kind,
+      impactSpeedScale = 1.0,
     ) => {
       const counts =
         ANNIHILATION_DEBRIS_BURST_COUNTS[detailLevel] ?? ANNIHILATION_DEBRIS_BURST_COUNTS.medium;
 
       if (kind === 'phase1-spark') {
-        const phase1SpeedScale = ANNIHILATION_DEBRIS_PLANET_SPEED_FACTOR * 0.65;
+        const phase1SpeedScale = ANNIHILATION_DEBRIS_PLANET_SPEED_FACTOR * 0.65 * impactSpeedScale;
         spawnDebrisBurst(sparkPoolRef.current, {
           count: counts.phase1Sparks,
           originX,
@@ -460,7 +468,8 @@ export function AnnihilationDebris({ systemRef }: AnnihilationDebrisProps) {
       }
 
       // calm ejection speed for planets while keeping comet/spaceship bursts energetic
-      const speedScale = kind === 'planet' ? ANNIHILATION_DEBRIS_PLANET_SPEED_FACTOR : 1.0;
+      const speedScale =
+        (kind === 'planet' ? ANNIHILATION_DEBRIS_PLANET_SPEED_FACTOR : 1.0) * impactSpeedScale;
 
       const chunkCount =
         kind === 'planet'
@@ -687,11 +696,13 @@ export function AnnihilationDebris({ systemRef }: AnnihilationDebrisProps) {
           args={[sharedChunkGeometry, undefined, ANNIHILATION_DEBRIS_CHUNK_POOL_SIZE]}
           frustumCulled={false}
           visible={false}
+          renderOrder={5}
           layers={1}
         >
           <meshBasicMaterial
             transparent
-            blending={AdditiveBlending}
+            vertexColors
+            blending={NormalBlending}
             depthWrite={false}
             toneMapped={false}
           />
@@ -703,6 +714,7 @@ export function AnnihilationDebris({ systemRef }: AnnihilationDebrisProps) {
         args={[sharedSparkGeometry, undefined, ANNIHILATION_DEBRIS_SPARK_POOL_SIZE]}
         frustumCulled={false}
         visible={false}
+        renderOrder={6}
         layers={1}
       >
         <meshBasicMaterial

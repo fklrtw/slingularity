@@ -71,6 +71,9 @@ describe('usePerformanceMonitor', () => {
         difficultyParams: { ...DIFFICULTY_PRESETS.easy },
         demoPlayer: { ...DEMO_PLAYER_DEFAULT_SETTINGS },
       },
+      gameStarted: true,
+      levelFinished: false,
+      gameOver: false,
       isDebug: false,
       isLoadingLevel: false,
       settingsMenuOpen: false,
@@ -197,23 +200,24 @@ describe('usePerformanceMonitor', () => {
     expect(useGameStore.getState().settings.shadows).toBe('advanced');
   });
 
-  it('downgrades one setting at a time from high to medium before moving any setting to low on 60 Hz', () => {
+  it('downgrades one setting at a time in cost-prioritized order on 60 Hz', () => {
     renderHook(() => usePerformanceMonitor());
 
     const expectedSequence: Array<[string, unknown]> = [
-      // phase 1: high/advanced -> medium/basic (native -> 60 is skipped on 60 Hz displays)
+      // highest-cost rendering passes first (native -> 60 is skipped on 60 Hz displays)
+      ['postProcessing', false],
       ['shadows', 'basic'],
-      ['shaders', 'basic'],
-      ['detailLevel', 'medium'],
+      ['shadows', 'off'],
+      // fill-rate and fragment cost high -> medium
       ['resolutionScale', 'medium'],
       ['antialiasing', 'medium'],
-      // phase 2: medium/basic + toggles -> low/off, ending with 30 FPS cap
-      ['postProcessing', false],
-      ['shadows', 'off'],
-      ['shaders', 'off'],
-      ['detailLevel', 'low'],
+      ['shaders', 'basic'],
+      ['detailLevel', 'medium'],
+      // remaining settings medium -> low/off, ending with 30 FPS cap
       ['resolutionScale', 'low'],
       ['antialiasing', 'low'],
+      ['shaders', 'off'],
+      ['detailLevel', 'low'],
       ['spaceshipDetail', 'low'],
       ['frameRateLimit', 30],
     ];
@@ -281,7 +285,7 @@ describe('usePerformanceMonitor', () => {
       1000 / 30,
       30,
     );
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
 
     // sustained 18 FPS (~55.56 ms/frame) is below 22.5 FPS and must downgrade
     simulateSustainedSlowWindows(
@@ -289,7 +293,7 @@ describe('usePerformanceMonitor', () => {
       1000 / 18,
       30,
     );
-    expect(useGameStore.getState().settings.shadows).toBe('basic');
+    expect(useGameStore.getState().settings.postProcessing).toBe(false);
   });
 
   it('resets the sample window when frameRateLimit changes mid-window', () => {
@@ -298,30 +302,30 @@ describe('usePerformanceMonitor', () => {
     // accumulate nearly three slow windows at 60 Hz
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED - 1, 30, 60);
     advanceFrames(40, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
 
     // switching to 30 FPS resets the streak so a single slow 30 FPS window does not downgrade
     useGameStore.getState().updateSettings({ frameRateLimit: 30 });
     simulateSustainedSlowWindows(1, 55, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
   });
 
   it('enforces the post-downgrade cooldown to prevent cascading downgrades', () => {
     renderHook(() => usePerformanceMonitor());
 
-    // trigger first downgrade (shadows: advanced -> basic)
+    // trigger first downgrade (postProcessing: true -> false)
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('basic');
-    expect(useGameStore.getState().settings.shaders).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(false);
+    expect(useGameStore.getState().settings.shadows).toBe('advanced');
 
     // simulate heavy frames strictly inside the 3s cooldown window
     advanceFrames(80, 30);
-    expect(useGameStore.getState().settings.shaders).toBe('advanced');
+    expect(useGameStore.getState().settings.shadows).toBe('advanced');
 
     // move past cooldown and confirm another full sustained slowdown is still needed
     currentTimestampMs += PERFORMANCE_MONITOR_DOWNGRADE_COOLDOWN_MS;
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
-    expect(useGameStore.getState().settings.shaders).toBe('basic');
+    expect(useGameStore.getState().settings.shadows).toBe('basic');
   });
 
   it('ignores frames if fps is above 45 at 60 Hz', () => {
@@ -329,7 +333,7 @@ describe('usePerformanceMonitor', () => {
 
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED + 1, 16);
 
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
   });
 
   it('pauses sampling during loading, open menus, blur, and hidden visibility', () => {
@@ -338,20 +342,25 @@ describe('usePerformanceMonitor', () => {
     // loading screen active
     useGameStore.setState({ isLoadingLevel: true });
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
 
     // settings menu open
     useGameStore.setState({ isLoadingLevel: false, settingsMenuOpen: true });
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
+
+    // level finish screen active (throttled to idle overlay FPS)
+    useGameStore.setState({ settingsMenuOpen: false, levelFinished: true });
+    simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
 
     // window blur
-    useGameStore.setState({ settingsMenuOpen: false });
+    useGameStore.setState({ levelFinished: false, settingsMenuOpen: false });
     act(() => {
       window.dispatchEvent(new Event('blur'));
     });
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
 
     // hidden document visibility
     act(() => {
@@ -365,7 +374,7 @@ describe('usePerformanceMonitor', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('advanced');
+    expect(useGameStore.getState().settings.postProcessing).toBe(true);
 
     // resume when visible and focused
     Object.defineProperty(document, 'visibilityState', {
@@ -376,6 +385,6 @@ describe('usePerformanceMonitor', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     simulateSustainedSlowWindows(PERFORMANCE_MONITOR_CONSECUTIVE_SLOW_WINDOWS_REQUIRED, 30);
-    expect(useGameStore.getState().settings.shadows).toBe('basic');
+    expect(useGameStore.getState().settings.postProcessing).toBe(false);
   });
 });

@@ -52,6 +52,12 @@ export const HUD_VELOCITY_ARC_TICK_OUTER_RADIUS = 35;
 export const HUD_DEBUG_LEVEL_MAX = 15;
 
 /**
+ * Minimum interval between HUD numeric readout and gauge DOM updates
+ * Unit: milliseconds (~15 Hz). Keeps browser layout/paint work low while remaining responsive.
+ */
+export const HUD_TELEMETRY_UPDATE_INTERVAL_MS = 66;
+
+/**
  * Minimum interval between #debug HUD innerHTML updates
  * Unit: milliseconds. Constraints: must be positive.
  */

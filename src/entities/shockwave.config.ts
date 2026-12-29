@@ -91,3 +91,34 @@ export const SHOCKWAVE_ANNIHILATION_PHASE2_DURATION = 0.2;
  * Unit: seconds.
  */
 export const SHOCKWAVE_ANNIHILATION_PHASE3_DURATION = 0.3;
+
+/**
+ * Peak opacity for fine-mist forward plasma cones so solid debris remains clearly visible
+ * Unit: opacity. Constraints: range (0, 1].
+ */
+export const SHOCKWAVE_CONE_MIST_OPACITY = 0.42;
+
+/**
+ * Multiplier mapping pre-collision world speed onto the cone wavefront expansion speed
+ * Keeps fast crash cones rushing outward ahead of the body's pre-collision trajectory.
+ * Unit: multiplier. Constraints: must be non-negative.
+ */
+export const SHOCKWAVE_CONE_EXPANSION_SPEED_MULTIPLIER = 2.2;
+
+/**
+ * Minimum expansion duration for ultra-fast collision cones so they stay readable
+ * Unit: seconds. Constraints: must be positive.
+ */
+export const SHOCKWAVE_CONE_MIN_EXPANSION_DURATION = 0.08;
+
+/**
+ * Minimum Phase 1 collapse duration for high-speed celestial collisions
+ * Unit: seconds. Constraints: must be positive.
+ */
+export const SHOCKWAVE_COLLISION_PHASE1_MIN_DURATION = 0.06;
+
+/**
+ * Fraction of relative collision speed added to pre-collision speed for cone sizing
+ * Unit: ratio. Constraints: must be non-negative.
+ */
+export const SHOCKWAVE_COLLISION_RELATIVE_SPEED_WEIGHT = 0.45;

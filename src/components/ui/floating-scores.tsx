@@ -80,7 +80,13 @@ export function FloatingScores() {
   return (
     <group>
       {/* PRE-WARM: Force shader compilation early to prevent frame drops */}
-      <Text visible={false} font={APP_FONT_URL} fontSize={0.01} position={[0, 0, -1000]}>
+      <Text
+        visible={false}
+        font={APP_FONT_URL}
+        fontSize={0.01}
+        position={[0, 0, -1000]}
+        material-depthTest={false}
+      >
         WARMUP
       </Text>
 

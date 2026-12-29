@@ -93,9 +93,10 @@
   border-radius: var(--border-radius-sm);
   padding: 4px 8px;
   box-sizing: border-box;
+  contain: layout style paint;
 }
 
-/* status bay: level, planets, and difficulty stacked vertically */
+/* status bay: level, planets, and centered difficulty color-coded by preset */
 .hud-status-bay {
   display: flex;
   flex-direction: column;
@@ -104,6 +105,35 @@
   gap: 3px;
   padding: 4px 10px;
   flex-shrink: 0;
+}
+
+/* prevent cyan text-shadow from tinting non-cyan difficulty colors */
+.hud-status-bay .hud-common {
+  text-shadow: none;
+}
+
+.hud-status-bay--easy {
+  color: var(--hud-difficulty-easy);
+  background: var(--hud-difficulty-easy-bg);
+  border-color: var(--hud-difficulty-easy);
+}
+
+.hud-status-bay--normal {
+  color: var(--hud-difficulty-normal);
+  background: var(--hud-difficulty-normal-bg);
+  border-color: var(--hud-difficulty-normal);
+}
+
+.hud-status-bay--hard {
+  color: var(--hud-difficulty-hard);
+  background: var(--hud-difficulty-hard-bg);
+  border-color: var(--hud-difficulty-hard);
+}
+
+.hud-status-bay--custom {
+  color: var(--hud-difficulty-custom);
+  background: var(--hud-difficulty-custom-bg);
+  border-color: var(--hud-difficulty-custom);
 }
 
 .hud-status-cell {
@@ -126,54 +156,11 @@
   opacity: 0.9;
 }
 
-.hud-difficulty-badge {
+.hud-difficulty-label {
+  text-align: center;
   font-size: 0.72em;
   line-height: 1;
-  padding: 2px 6px;
-  border-radius: var(--border-radius-sm);
-  border: 1px solid currentColor;
-  text-shadow: none;
-}
-
-.hud-difficulty-badge--easy {
-  color: var(--hud-difficulty-easy);
-  background: var(--hud-difficulty-easy-bg);
-}
-
-.hud-difficulty-badge--normal {
-  color: var(--hud-difficulty-normal);
-  background: var(--hud-difficulty-normal-bg);
-}
-
-.hud-difficulty-badge--hard {
-  color: var(--hud-difficulty-hard);
-  background: var(--hud-difficulty-hard-bg);
-}
-
-.hud-difficulty-badge--custom {
-  color: var(--hud-difficulty-custom);
-  background: var(--hud-difficulty-custom-bg);
-}
-
-.hud-demo-badge {
-  font-size: clamp(10px, 1.3vh, 13px);
-  line-height: 1;
-  padding: 4px 8px;
-  border-radius: var(--border-radius-sm);
-  border: var(--ui-border-width) solid var(--hud-demo-badge);
-  color: var(--hud-demo-badge);
-  background: var(--hud-demo-badge-bg);
-  cursor: pointer;
-  pointer-events: auto;
-  text-shadow: none;
-  transition:
-    background var(--transition-fast),
-    box-shadow var(--transition-fast);
-}
-
-.hud-demo-badge:hover {
-  background: var(--ui-control-hover-bg);
-  box-shadow: var(--shadow-primary);
+  font-weight: bold;
 }
 
 /* telemetry bay: score and traveled distance stacked vertically */
@@ -214,8 +201,10 @@
   width: clamp(104px, 14vh, 144px);
   flex-shrink: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   padding: 2px 12px;
 }
 
@@ -259,7 +248,6 @@
   stroke-width: 6;
   stroke-linecap: butt;
   filter: drop-shadow(0 0 4px var(--hud-velocity-0));
-  transition: stroke-dashoffset 0.1s ease-out;
 }
 
 .hud-velocity-tick {
@@ -269,7 +257,7 @@
 
 .hud-velocity-readout {
   position: absolute;
-  bottom: 1px;
+  bottom: 2px;
   left: 0;
   right: 0;
   display: flex;
@@ -278,56 +266,43 @@
   gap: 0;
 }
 
+.hud-velocity-label {
+  text-align: center;
+}
+
 .hud-velocity-value {
   font-size: 1.05em;
   font-weight: bold;
   line-height: 1;
 }
 
-/* wide ticked sun expansion hazard bar */
+/* wide sun expansion hazard bar */
 .hud-sun-bay {
   flex: 1;
   min-width: 90px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
   padding: 6px 10px;
-}
-
-.hud-sun-label {
-  color: var(--theme-warning);
-  text-shadow: var(--shadow-warning);
 }
 
 .hud-sun-gauge-track {
   position: relative;
   width: 100%;
-  height: 10px;
+  height: 20px;
   background: var(--theme-warning-dim);
   border: 1px solid var(--hud-sun-tick-color);
   box-sizing: border-box;
 }
 
 .hud-sun-gauge-fill {
-  width: 0%;
+  width: 100%;
   height: 100%;
   background: var(--theme-warning);
   box-shadow: var(--shadow-warning);
-  transition: width 0.1s ease-out;
-}
-
-.hud-sun-gauge-ticks {
-  position: absolute;
-  inset: 0;
-  background-image: repeating-linear-gradient(
-    to right,
-    transparent 0,
-    transparent calc(10% - 1px),
-    var(--hud-sun-tick-color) calc(10% - 1px),
-    var(--hud-sun-tick-color) 10%
-  );
-  pointer-events: none;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
 }
 
 .hud-planet-markers {
@@ -339,17 +314,26 @@
 
 .hud-planet-marker {
   position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--transition-normal);
+  will-change: transform;
+}
+
+.hud-planet-marker::after {
+  content: '';
+  position: absolute;
   top: 50%;
-  left: 0%;
+  left: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   border: 1px solid var(--hud-planet-marker-border);
   box-sizing: border-box;
   transform: translate(-50%, -50%);
-  background: var(--theme-primary);
-  opacity: 1;
-  transition: opacity var(--transition-normal);
+  background: var(--marker-color, var(--theme-primary));
+  box-shadow: 0 0 4px var(--marker-color, var(--theme-primary));
 }
 
 .hud-planet-marker--annihilated {
@@ -358,15 +342,25 @@
 
 .hud-spaceship-marker {
   position: absolute;
-  left: 0%;
+  left: 0;
   top: -4px;
   bottom: -4px;
+  width: 100%;
+  pointer-events: none;
+  z-index: 2;
+  display: none;
+  will-change: transform;
+}
+
+.hud-spaceship-marker::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
   width: 2px;
   background: var(--theme-primary);
   box-shadow: 0 0 6px var(--theme-primary);
-  z-index: 2;
-  transition: left 0.1s ease-out;
-  display: none;
 }
 
 .hud-hidden {
@@ -542,10 +536,6 @@
     gap: 5px;
   }
 
-  .hud-difficulty-badge {
-    padding: 1px 4px;
-  }
-
   .hud-telemetry-bay {
     gap: 3px;
     min-width: 52px;
@@ -560,7 +550,6 @@
   .hud-sun-bay {
     min-width: 56px;
     padding: 4px 6px;
-    gap: 4px;
   }
 }
 

@@ -265,6 +265,12 @@ export const SOLAR_SYSTEM_ANNIHILATOR_POOL_SIZE = 16;
 export const SOLAR_SYSTEM_PORTAL_STORE_SYNC_INTERVAL_SECONDS = 1 / 15;
 
 /**
+ * Throttle interval between batched sun growth and Spaceship telemetry syncs into the Zustand store
+ * Unit: seconds (~15 Hz). Physics ticks read and accumulate in `systemRef.current.highFrequencyTelemetry`.
+ */
+export const SOLAR_SYSTEM_TELEMETRY_STORE_SYNC_INTERVAL_SECONDS = 1 / 15;
+
+/**
  * Fixed physics integration step shared by the live lockstep loop and Demo Player planner
  * Matches 60 Hz at `SPACESHIP_SPEED_MULTIPLIER = 0.1` while render interpolation keeps all refresh rates smooth.
  * Unit: physics seconds. Constraints: must be positive.
@@ -276,3 +282,10 @@ export const SOLAR_SYSTEM_FIXED_PHYSICS_STEP = 1 / 600;
  * Prevents spiral-of-death stalls after background tabs or frame hiccups.
  */
 export const SOLAR_SYSTEM_MAX_FIXED_STEPS_PER_FRAME = 6;
+
+/**
+ * Fraction of tangential shear velocity blended toward center-of-mass velocity on glancing impacts
+ * The normal axis is always 100% inelastic so total linear momentum is conserved in both axes.
+ * Unit: ratio. Constraints: range [0, 1].
+ */
+export const SOLAR_SYSTEM_COLLISION_TANGENTIAL_BLEND = 0.45;

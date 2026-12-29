@@ -3,7 +3,6 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Mesh } from 'three';
 import { APP_VERSION } from '../../app.config';
-import { sfx } from '../../audio/sfx-proxy';
 import { DIFFICULTY_PRESET_LABELS } from '../../difficulty.config';
 import type { SystemRefData } from '../../entities/solar-system';
 import type { SpaceshipScreenPositionState } from '../../hooks/use-camera-effects';
@@ -17,14 +16,10 @@ import {
   TEXT_HUD_DEBUG_COPY_DEMO_LOG,
   TEXT_HUD_DEBUG_COPY_STATS,
   TEXT_HUD_DEBUG_LEVEL_APPLY,
-  TEXT_HUD_DEMO,
-  TEXT_HUD_DEMO_TITLE,
-  TEXT_HUD_DIFFICULTY,
   TEXT_HUD_DISTANCE,
   TEXT_HUD_LEVEL,
   TEXT_HUD_PLANETS,
   TEXT_HUD_SCORE,
-  TEXT_HUD_SUN_EXPANSION,
   TEXT_HUD_VELOCITY,
   TEXT_RESTART_HINT,
   TEXT_RETURN_TO_START_HINT,
@@ -144,8 +139,6 @@ export function Hud({
   const level = useGameStore((state) => state.level);
   const totalPlanets = useGameStore((state) => state.totalPlanets);
   const difficultyPreset = useGameStore((state) => state.settings.difficultyPreset);
-  const demoPlayerEnabled = useGameStore((state) => state.settings.demoPlayer.enabled);
-  const updateDemoPlayerSettings = useGameStore((state) => state.updateDemoPlayerSettings);
   const resetGame = useGameStore((state) => state.resetGame);
   const setLevel = useGameStore((state) => state.setLevel);
   const debugEnabled = useGameStore((state) => state.isDebug);
@@ -300,8 +293,8 @@ export function Hud({
       {/* slim full-width top cockpit canopy bar */}
       <section ref={cockpitBarRef} className="hud-cockpit-bar" aria-label="Cockpit telemetry">
         <div className="hud-cockpit-instruments-strip">
-          {/* mission status bay: level, planets, and difficulty stacked vertically */}
-          <div className="hud-instrument-bay hud-status-bay">
+          {/* mission status bay: level, planets, and centered difficulty color-coded by preset */}
+          <div className={`hud-instrument-bay hud-status-bay hud-status-bay--${difficultyPreset}`}>
             <div className="hud-status-cell">
               <span className="hud-common hud-micro-label">{TEXT_HUD_LEVEL}</span>
               <span className="hud-common hud-level-value">{level}</span>
@@ -314,14 +307,7 @@ export function Hud({
               </div>
             )}
 
-            <div className="hud-status-cell">
-              <span className="hud-common hud-micro-label">{TEXT_HUD_DIFFICULTY}</span>
-              <span
-                className={`hud-common hud-difficulty-badge hud-difficulty-badge--${difficultyPreset}`}
-              >
-                {difficultyLabel}
-              </span>
-            </div>
+            <div className="hud-common hud-difficulty-label">{difficultyLabel}</div>
           </div>
 
           {/* telemetry bay: score (hidden in debug mode) and traveled distance */}
@@ -346,7 +332,7 @@ export function Hud({
           {/* SVG 180-degree velocity arc dial */}
           <div className="hud-instrument-bay hud-velocity-bay">
             <div className="hud-velocity-dial">
-              <svg className="hud-velocity-svg" viewBox="0 0 100 60" aria-hidden="true">
+              <svg className="hud-velocity-svg" viewBox="0 8 100 47" aria-hidden="true">
                 <defs>
                   <linearGradient
                     id="hud-velocity-gradient"
@@ -389,17 +375,15 @@ export function Hud({
                 <div ref={velocityTextRef} className="hud-common hud-velocity-value">
                   0
                 </div>
-                <div className="hud-common hud-micro-label">{TEXT_HUD_VELOCITY}</div>
               </div>
             </div>
+            <div className="hud-common hud-micro-label hud-velocity-label">{TEXT_HUD_VELOCITY}</div>
           </div>
 
-          {/* wide ticked thermal hazard bar tracking sun expansion toward the portal */}
+          {/* wide thermal hazard bar tracking sun expansion toward the portal */}
           <div className="hud-instrument-bay hud-sun-bay">
-            <div className="hud-common hud-micro-label hud-sun-label">{TEXT_HUD_SUN_EXPANSION}</div>
             <div className="hud-sun-gauge-track">
               <div ref={sunBarRef} className="hud-sun-gauge-fill" />
-              <div className="hud-sun-gauge-ticks" aria-hidden="true" />
               <div ref={planetMarkersRef} className="hud-planet-markers" aria-hidden="true" />
               <div ref={spaceshipMarkerRef} className="hud-spaceship-marker" />
             </div>
@@ -485,24 +469,6 @@ export function Hud({
             </form>
             <div ref={debugRef} className="hud-common hud-debug-content" />
           </div>
-        )}
-
-        {demoPlayerEnabled && (
-          <button
-            type="button"
-            className="hud-common hud-demo-badge"
-            title={TEXT_HUD_DEMO_TITLE}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (useGameStore.getState().settings.sfxEnabled) {
-                sfx.playUIClick();
-              }
-              updateDemoPlayerSettings({ enabled: false });
-              resetGame(false);
-            }}
-          >
-            {TEXT_HUD_DEMO}
-          </button>
         )}
 
         <div className="hud-common hud-disclaimer">

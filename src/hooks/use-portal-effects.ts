@@ -56,12 +56,21 @@ export function usePortalEffects({
   const annihilationTimerRef = useRef(0);
   const initialOffsetRef = useRef<Vector3 | null>(null);
 
-  // reset portal annihilation timer whenever the level resets
+  // reset portal animation timers, offset, and visibility whenever the level resets
   useEffect(() => {
     if (resetCounter >= 0) {
       annihilationTimerRef.current = 0;
+      animTimerRef.current = 0;
+      initialOffsetRef.current = null;
+      if (meshRef.current) {
+        meshRef.current.visible = true;
+        meshRef.current.scale.set(1, 1, 1);
+      }
+      if (visualsRef.current) {
+        visualsRef.current.scale.set(1, 1, 1);
+      }
     }
-  }, [resetCounter]);
+  }, [resetCounter, meshRef, visualsRef]);
 
   useFrame((state, delta) => {
     if (!systemRef.current || systemRef.current.counter !== resetCounter) {
@@ -111,6 +120,9 @@ export function usePortalEffects({
       if (!isPortalAnnihilated) {
         annihilationTimerRef.current = 0;
         meshRef.current.visible = true;
+        if (!isFinishing && !levelFinished) {
+          meshRef.current.scale.set(1, 1, 1);
+        }
       } else if (isFinishing || levelFinished) {
         meshRef.current.visible = false;
       } else {

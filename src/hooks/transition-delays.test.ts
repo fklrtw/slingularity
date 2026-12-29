@@ -20,11 +20,15 @@ vi.mock('@react-three/fiber', () => ({
 }));
 
 // Mock Store
-vi.mock('../store', () => ({
-  useGameStore: Object.assign(vi.fn(), {
-    getState: vi.fn(),
-  }),
-}));
+vi.mock('../store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../store')>();
+  return {
+    ...actual,
+    useGameStore: Object.assign(vi.fn(), {
+      getState: vi.fn(),
+    }),
+  };
+});
 
 describe('Transition Delays', () => {
   let frameCallback: RenderCallback;
@@ -34,11 +38,15 @@ describe('Transition Delays', () => {
   const mockSetPortalPosition = vi.fn();
 
   const mockGrowSun = vi.fn();
+  const mockSyncSimulationTelemetry = vi.fn();
 
   const baseState = {
     gameOver: false,
     levelFinished: false,
     growSun: mockGrowSun,
+    syncSimulationTelemetry: mockSyncSimulationTelemetry,
+    annihilatedPlanets: new Set(),
+    annihilatedRings: new Set(),
     sunRadius: 10,
     resetCounter: 0,
     gameStarted: true,

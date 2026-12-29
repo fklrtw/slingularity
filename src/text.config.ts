@@ -110,10 +110,10 @@ export const TEXT_REASON_SUN_CRASH = 'You fell into the sun.';
  */
 export const TEXT_REASON_PLANET_CRASH = 'You crashed into a planet.';
 /**
- * HUD label for the current difficulty preset
- * Displayed in the bottom-left cockpit instrument cluster.
+ * Failure reason: orbital debris collision
+ * Displayed when the Spaceship collides with orbiting debris left behind by a Comet–Planet impact.
  */
-export const TEXT_HUD_DIFFICULTY = 'Difficulty';
+export const TEXT_REASON_DEBRIS_CRASH = 'You crashed into orbital debris.';
 /**
  * HUD label for the current level
  * Displayed in the bottom-left cockpit instrument cluster.
@@ -134,11 +134,6 @@ export const TEXT_HUD_SCORE = 'Score';
  * Displayed in the top UI bar.
  */
 export const TEXT_HUD_DISTANCE = 'Distance';
-/**
- * HUD label for sun expansion progress
- * Displayed in the top UI bar.
- */
-export const TEXT_HUD_SUN_EXPANSION = 'Sun expansion';
 /**
  * HUD label for current velocity
  * Displayed in the top UI bar.

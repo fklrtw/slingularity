@@ -1,11 +1,16 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import type React from 'react';
 import type { Mesh } from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GameLoop } from './app';
+import App, { GameLoop } from './app';
 import type { SystemRefData } from './entities/solar-system';
 import { useCameraEffects } from './hooks/use-camera-effects';
 import { useSolarSystemSimulation } from './hooks/use-solar-system-simulation';
+import { useGameStore } from './store';
+
+vi.mock('./components/ui/vfx-board', () => ({
+  VfxBoard: () => <div data-testid="mock-vfx-board">VFX Board</div>,
+}));
 
 // Mock R3F
 vi.mock('@react-three/fiber', () => ({
@@ -41,6 +46,15 @@ vi.mock('./store', () => {
       musicVolume: 1.0,
     },
     isDebug: false,
+    gameStarted: true,
+    isLoadingLevel: false,
+    levelFinished: false,
+    gameOver: false,
+    sunStatus: 'normal',
+    settingsMenuOpen: false,
+    privacyMenuOpen: false,
+    creditsMenuOpen: false,
+    initLevel: vi.fn(),
     updateSettings: vi.fn(),
   };
   const mockStore = vi.fn((selector) => selector(mockState));
@@ -77,5 +91,20 @@ describe('GameLoop Component', () => {
 
     expect(useSolarSystemSimulation).toHaveBeenCalledWith(systemRef);
     expect(useCameraEffects).toHaveBeenCalledWith({ spaceshipRef, systemRef });
+  });
+});
+
+describe('App hash routing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.location.hash = '';
+  });
+
+  it('renders VfxBoard without running initLevel when hash is #vfxboard', async () => {
+    window.location.hash = '#vfxboard';
+    render(<App />);
+
+    expect(await screen.findByTestId('mock-vfx-board')).toBeTruthy();
+    expect(useGameStore.getState().initLevel).not.toHaveBeenCalled();
   });
 });

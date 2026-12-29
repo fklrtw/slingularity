@@ -7,13 +7,16 @@ import { useGameStore } from '../store';
 
 // Strudel is loaded dynamically to reduce initial bundle size
 
+// fixed delay time prevents superdough DelayNode.delayTime steps when velocity-mapped cps changes
+const FIXED_DELAY_TIME_SECONDS = 0.35;
+
 /**
  * Builds the Strudel base sequence and bass line for the selected difficulty preset
  *
- * Keeps the original C Minor arrangement unchanged for Normal difficulty and provides
- * distinct ambient, driving, and polyrhythmic variations for Easy, Hard, and Custom.
+ * Alternates between two clean melodic variations paired with a simple bass line
+ * and a slow key-change scale progression so the background floor stays uncluttered.
  *
- * @param scale - Strudel scale string applied to generated notes
+ * @param scale - Strudel scale or slow scale progression applied to generated notes
  * @param difficultyPreset - Active game difficulty preset selecting the musical arrangement
  */
 function buildDifficultyMusicLayers(
@@ -21,10 +24,10 @@ function buildDifficultyMusicLayers(
   difficultyPreset: DifficultyPreset,
 ): { baseSequence: string; bassLine: string } {
   if (difficultyPreset === 'easy') {
-    // airy slower lydian phrasing with soft sine/triangle voices and wide reverb
-    const melodyPrimary = `note(irand(8).segment(4)).scale("${scale}").s("sine").cutoff(perlin.range(500, 1400).fast(0.15)).room(0.95).delay(0.4).gain(0.38).jux(rev)`;
-    const melodySecondary = `note(irand(8).segment(2)).scale("${scale}").s("triangle").cutoff(perlin.range(450, 1100).fast(0.1)).room(0.95).delay(0.4).gain(0.3).jux(rev)`;
-    const bassLine = `note("0 4").scale("${scale}").s("sine").gain(0.22).decay(2.5).slow(4)`;
+    // dreamy sparse lydian drift with generous headroom and restrained reverb to prevent clipping
+    const melodyPrimary = `note(irand(8).segment(3)).scale("${scale}").s("sine").attack(0.28).decay(1.0).release(0.6).cutoff(perlin.range(400, 1150).fast(0.08)).room(0.55).delay(0.22).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.11).jux(rev)`;
+    const melodySecondary = `note(irand(8).segment(2)).scale("${scale}").s("triangle").attack(0.35).decay(1.1).release(0.7).cutoff(perlin.range(350, 950).fast(0.06)).room(0.55).delay(0.22).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.09).jux(rev)`;
+    const bassLine = `note("0 4").scale("${scale}").s("sine").attack(0.5).decay(1.8).release(0.5).gain(0.09).slow(4)`;
 
     return {
       baseSequence: `chooseCycles(stack(${melodyPrimary}, ${bassLine}), stack(${melodySecondary}, ${bassLine}))`,
@@ -33,10 +36,10 @@ function buildDifficultyMusicLayers(
   }
 
   if (difficultyPreset === 'hard') {
-    // dramatic melodic d minor arpeggio alternating with a smooth single-octave sine motif
-    const melodyPrimary = `note("0 2 4 7 5 4 2 0").scale("${scale}").s("triangle").cutoff(perlin.range(600, 1800).fast(0.25)).decay(0.5).room(0.8).gain(0.32).jux(rev)`;
-    const melodySecondary = `note(irand(8).segment(6)).scale("${scale}").s("sine").cutoff(perlin.range(500, 1600).fast(0.2)).decay(0.5).room(0.85).delay(0.4).gain(0.35).jux(rev)`;
-    const bassLine = `note("0 0 5 3").scale("${scale}").s("triangle").gain(0.26).decay(1.6).slow(2)`;
+    // clean single-cycle d minor motifs with generous headroom so fast runs never clip
+    const melodyPrimary = `note("0 2 4 7").scale("${scale}").s("triangle").attack(0.015).decay(0.22).release(0.1).cutoff(perlin.range(600, 1800).fast(0.25)).room(0.4).gain(0.18)`;
+    const melodySecondary = `note(irand(8).segment(4)).scale("${scale}").s("sine").attack(0.015).decay(0.22).release(0.1).cutoff(perlin.range(500, 1600).fast(0.2)).room(0.45).delay(0.18).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.18)`;
+    const bassLine = `note("0 5").scale("${scale}").s("triangle").attack(0.02).decay(0.5).release(0.12).gain(0.14)`;
 
     return {
       baseSequence: `chooseCycles(stack(${melodyPrimary}, ${bassLine}), stack(${melodySecondary}, ${bassLine}))`,
@@ -45,10 +48,10 @@ function buildDifficultyMusicLayers(
   }
 
   if (difficultyPreset === 'custom') {
-    // experimental polyrhythmic dorian phrasing mixing 6-step and 5-step subdivisions
-    const melodyPrimary = `note(irand(12).segment(6)).scale("${scale}").s("triangle").cutoff(perlin.range(550, 1900).fast(0.25)).room(0.85).delay(0.6).gain(0.34).jux(rev)`;
-    const melodySecondary = `note(irand(12).segment(5)).scale("${scale}").s("sine").cutoff(perlin.range(500, 1600).fast(0.2)).room(0.9).delay(0.6).gain(0.36).jux(rev)`;
-    const bassLine = `note("0 ~ 4 2").scale("${scale}").s("triangle").gain(0.24).decay(1.5).slow(2)`;
+    // experimental polyrhythmic dorian phrasing with restrained reverb and delay
+    const melodyPrimary = `note(irand(12).segment(6)).scale("${scale}").s("triangle").attack(0.02).release(0.14).cutoff(perlin.range(550, 1900).fast(0.25)).room(0.55).delay(0.22).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.14).jux(rev)`;
+    const melodySecondary = `note(irand(12).segment(5)).scale("${scale}").s("sine").attack(0.02).release(0.14).cutoff(perlin.range(500, 1600).fast(0.2)).room(0.55).delay(0.22).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.14).jux(rev)`;
+    const bassLine = `note("0 ~ 4 2").scale("${scale}").s("triangle").attack(0.025).decay(1.5).release(0.18).gain(0.12).slow(2)`;
 
     return {
       baseSequence: `chooseCycles(stack(${melodyPrimary}, ${bassLine}), stack(${melodySecondary}, ${bassLine}))`,
@@ -56,10 +59,10 @@ function buildDifficultyMusicLayers(
     };
   }
 
-  // original normal difficulty arrangement kept intact
-  const melodyPrimary = `note(irand(12).segment(8)).scale("${scale}").s("sine").cutoff(perlin.range(600, 2000).fast(0.2)).room(0.8).gain(0.4).jux(rev)`;
-  const melodySecondary = `note(irand(12).segment(4)).scale("${scale}").s("sine").cutoff(perlin.range(400, 1200).fast(0.1)).room(0.9).gain(0.35).delay(0.5).jux(rev)`;
-  const bassLine = `note("0").scale("${scale}").s("triangle").gain(0.25).decay(2.0).slow(2)`;
+  // balanced c minor arrangement with generous headroom for laptop speakers
+  const melodyPrimary = `note(irand(12).segment(8)).scale("${scale}").s("sine").attack(0.02).release(0.14).cutoff(perlin.range(600, 2000).fast(0.2)).room(0.55).gain(0.16).jux(rev)`;
+  const melodySecondary = `note(irand(12).segment(4)).scale("${scale}").s("sine").attack(0.02).release(0.15).cutoff(perlin.range(400, 1200).fast(0.1)).room(0.55).delay(0.25).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.14).jux(rev)`;
+  const bassLine = `note("0").scale("${scale}").s("triangle").attack(0.025).decay(2.0).release(0.18).gain(0.12).slow(2)`;
 
   return {
     baseSequence: `chooseCycles(stack(${melodyPrimary}, ${bassLine}), stack(${melodySecondary}, ${bassLine}))`,
@@ -70,8 +73,8 @@ function buildDifficultyMusicLayers(
 /**
  * Builds an event cue sequence tailored to the active difficulty preset
  *
- * Keeps the original Normal difficulty event cues unchanged while matching each
- * alternate preset's key, harmonic color, and synth timbre.
+ * Keeps all event cues gain-staged with generous headroom to avoid speaker clipping
+ * while matching each preset's key, harmonic color, and synth timbre.
  *
  * @param scale - Strudel scale string resolved for the event and preset
  * @param variation - Event variation to generate
@@ -88,70 +91,74 @@ function buildDifficultyEventSequence(
 ): string {
   if (variation === 'victory') {
     if (difficultyPreset === 'easy') {
-      // airy lydian shimmer matching easy ambient tone
-      const victoryNotes = `note("C5 E5 F#5 G5").scale("${scale}").s("sine").gain(0.65).decay(4.5).room(0.95).struct("x x x x")`;
-      return `stack(${victoryNotes}, note("C3").s("sine").gain(0.45).decay(6).struct("x"))`;
+      // airy lydian shimmer with extra headroom for laptop speakers
+      const victoryNotes = `note("C5 E5 F#5 G5").scale("${scale}").s("sine").attack(0.04).decay(2.5).release(0.4).gain(0.22).room(0.55).struct("x x x x")`;
+      return `stack(${victoryNotes}, note("C3").s("sine").attack(0.05).decay(3.0).release(0.5).gain(0.16).struct("x"))`;
     }
     if (difficultyPreset === 'hard') {
-      // picardy-third resolution in d major matching hard triangle timbre
-      const victoryNotes = `note("D5 F#5 A5 D6").scale("${scale}").s("triangle").gain(0.65).decay(4).room(0.85).struct("x x x x")`;
-      return `stack(${victoryNotes}, note("D3").s("triangle").gain(0.5).decay(6).struct("x"))`;
+      // plain rising d major pass played on every cycle so it never falls on a silent cycle
+      const victoryNotes = `note("D5 F#5 A5 D6").scale("${scale}").s("triangle").attack(0.015).decay(1.0).release(0.15).gain(0.26).room(0.45)`;
+      return `stack(${victoryNotes}, note("D3").s("triangle").attack(0.02).decay(1.5).release(0.2).gain(0.18))`;
     }
     if (difficultyPreset === 'custom') {
       // open suspended chime with delay matching custom experimental character
-      const victoryNotes = `note("C5 D5 G5 C6").scale("${scale}").s("triangle").gain(0.65).decay(4).room(0.9).delay(0.3).struct("x x x x")`;
-      return `stack(${victoryNotes}, note("C3").s("triangle").gain(0.48).decay(6).struct("x"))`;
+      const victoryNotes = `note("C5 D5 G5 C6").scale("${scale}").s("triangle").attack(0.02).decay(2.5).release(0.35).gain(0.24).room(0.55).delay(0.2).delaytime(${FIXED_DELAY_TIME_SECONDS}).struct("x x x x")`;
+      return `stack(${victoryNotes}, note("C3").s("triangle").attack(0.03).decay(3.0).release(0.4).gain(0.16).struct("x"))`;
     }
-    // original normal victory cue preserved intact
-    const victoryNotes = `note("C5 E5 G5 C6").scale("${scale}").s("sine").gain(0.7).decay(4).room(0.9).struct("x x x x")`;
-    return `stack(${victoryNotes}, note("C3").s("triangle").gain(0.5).decay(6).struct("x"))`;
+    // balanced c major victory cue with generous headroom
+    const victoryNotes = `note("C5 E5 G5 C6").scale("${scale}").s("sine").attack(0.02).decay(2.5).release(0.35).gain(0.24).room(0.55).struct("x x x x")`;
+    return `stack(${victoryNotes}, note("C3").s("triangle").attack(0.03).decay(3.0).release(0.4).gain(0.16).struct("x"))`;
   }
 
   if (variation === 'orbit') {
     if (difficultyPreset === 'easy') {
-      const orbitNotes = `note("0 4 7 12").scale("${scale}").s("sine").gain(0.38).room(0.85).delay(0.3).decay(0.5)`;
+      // soft harp-like orbit swell with generous headroom
+      const orbitNotes = `note("0 4 7 12").scale("${scale}").s("sine").attack(0.08).decay(0.45).release(0.3).room(0.5).delay(0.2).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.15)`;
       return `stack(${orbitNotes}, ${bassLine})`;
     }
     if (difficultyPreset === 'hard') {
-      const orbitNotes = `note("0 4 7 12").scale("${scale}").s("triangle").gain(0.36).room(0.75).decay(0.4)`;
+      // crisp single-time orbit cue so consecutive captures stay clear without clipping
+      const orbitNotes = `note("0 4 7 12").scale("${scale}").s("triangle").attack(0.015).decay(0.22).release(0.1).gain(0.2).room(0.45)`;
       return `stack(${orbitNotes}, ${bassLine})`;
     }
     if (difficultyPreset === 'custom') {
-      const orbitNotes = `note("0 4 7 12").scale("${scale}").s("triangle").gain(0.38).room(0.8).delay(0.4).decay(0.4)`;
+      const orbitNotes = `note("0 4 7 12").scale("${scale}").s("triangle").attack(0.02).decay(0.4).release(0.15).gain(0.18).room(0.5).delay(0.2).delaytime(${FIXED_DELAY_TIME_SECONDS})`;
       return `stack(${orbitNotes}, ${bassLine})`;
     }
-    const orbitNotes = `note("0 4 7 12").scale("${scale}").s("sine").gain(0.4).room(0.6).decay(0.4)`;
+    const orbitNotes = `note("0 4 7 12").scale("${scale}").s("sine").attack(0.02).decay(0.4).release(0.15).gain(0.18).room(0.5)`;
     return `stack(${orbitNotes}, ${bassLine})`;
   }
 
   if (variation === 'skip') {
     if (difficultyPreset === 'easy') {
-      const skipNotes = `note(run(${notes})).scale("${scale}").s("sine").gain(0.45).room(0.8).delay(0.25).decay(0.25)`;
+      // soft swelling skip chime with generous headroom
+      const skipNotes = `note(run(${notes})).scale("${scale}").s("sine").attack(0.05).decay(0.3).release(0.25).room(0.5).delay(0.2).delaytime(${FIXED_DELAY_TIME_SECONDS}).gain(0.16)`;
       return `stack(${skipNotes}, ${bassLine})`;
     }
     if (difficultyPreset === 'hard') {
-      const skipNotes = `note(run(${notes})).scale("${scale}").s("triangle").gain(0.46).room(0.7).decay(0.22)`;
+      // crisp single-time skip cue with tight decay and generous headroom
+      const skipNotes = `note(run(${notes})).scale("${scale}").s("triangle").attack(0.015).decay(0.22).release(0.1).gain(0.22).room(0.45)`;
       return `stack(${skipNotes}, ${bassLine})`;
     }
     if (difficultyPreset === 'custom') {
-      const skipNotes = `note(run(${notes})).scale("${scale}").s("sine").gain(0.48).room(0.75).delay(0.35).decay(0.22)`;
+      const skipNotes = `note(run(${notes})).scale("${scale}").s("sine").attack(0.015).decay(0.22).release(0.12).gain(0.2).room(0.5).delay(0.2).delaytime(${FIXED_DELAY_TIME_SECONDS})`;
       return `stack(${skipNotes}, ${bassLine})`;
     }
-    const skipNotes = `note(run(${notes})).scale("${scale}").s("sine").gain(0.5).room(0.6).decay(0.2)`;
+    const skipNotes = `note(run(${notes})).scale("${scale}").s("sine").attack(0.015).decay(0.2).release(0.12).gain(0.2).room(0.5)`;
     return `stack(${skipNotes}, ${bassLine})`;
   }
 
-  // gameover chord strike tailored to each preset scale and timbre
+  // gameover chord strike tailored to each preset with conservative gain and reverb
   if (difficultyPreset === 'easy') {
-    return `note("0 2 4").scale("${scale}").s("sine").gain(1.1).decay(4.5).room(1.0).struct("x").slow(8)`;
+    return `note("0 2 4").scale("${scale}").s("sine").attack(0.04).decay(3.0).release(0.4).gain(0.32).room(0.55).struct("x").slow(8)`;
   }
   if (difficultyPreset === 'hard') {
-    return `note("0 2 4").scale("${scale}").s("triangle").gain(1.1).decay(4.0).room(0.95).struct("x").slow(8)`;
+    return `note("0 2 4").scale("${scale}").s("triangle").attack(0.02).decay(3.0).release(0.3).gain(0.35).room(0.55).struct("x").slow(8)`;
   }
   if (difficultyPreset === 'custom') {
-    return `note("0 2 4").scale("${scale}").s("sine").gain(1.2).decay(4.0).room(1.0).delay(0.4).struct("x").slow(8)`;
+    return `note("0 2 4").scale("${scale}").s("sine").attack(0.03).decay(3.0).release(0.35).gain(0.35).room(0.55).delay(0.2).delaytime(${FIXED_DELAY_TIME_SECONDS}).struct("x").slow(8)`;
   }
-  return `note("0 2 4").scale("${scale}").s("sine").gain(1.3).decay(4.0).room(1.0).struct("x").slow(8)`;
+  return `note("0 2 4").scale("${scale}").s("sine").attack(0.03).decay(3.0).release(0.35).gain(0.35).room(0.55).struct("x").slow(8)`;
 }
 
 class ProceduralMusicEngine {
@@ -349,7 +356,8 @@ class ProceduralMusicEngine {
     }
 
     const presetAudioConfig = AUDIO_CONFIG.MUSIC.PRESETS[activeDifficultyPreset];
-    let scale = presetAudioConfig.BASE_SCALE;
+    // use slow scale progression for the ambient floor and fixed keys for transient cues
+    let scale = presetAudioConfig.BASE_SCALE_PROGRESSION;
     if (variation === 'orbit') {
       scale = presetAudioConfig.ORBIT_SCALE;
     } else if (variation === 'skip') {
@@ -381,6 +389,9 @@ class ProceduralMusicEngine {
   /**
    * Plays a music event variation and schedules reversion back to the active preset soundtrack
    *
+   * Enforces event-cue precedence so active skip cues are never interrupted by orbit cues
+   * and overlapping identical-priority cues finish cleanly instead of restarting each other.
+   *
    * @param variation - Playback event variation to trigger
    * @param notes - Note count used when playing the skip variation
    * @param difficultyPreset - Optional explicit difficulty preset override
@@ -390,6 +401,26 @@ class ProceduralMusicEngine {
     notes = 0,
     difficultyPreset?: DifficultyPreset,
   ) {
+    const activeDifficultyPreset: DifficultyPreset =
+      difficultyPreset ?? useGameStore.getState().settings.difficultyPreset ?? 'normal';
+
+    // enforce cue precedence only while a transient cue is actively playing on the same preset
+    const isTransientCueActive =
+      this.revertTimeout !== null && activeDifficultyPreset === this.currentDifficultyPreset;
+    if (isTransientCueActive) {
+      if (
+        variation === 'orbit' &&
+        (this.currentVariation === 'skip' || this.currentVariation === 'orbit')
+      ) {
+        // skip cues outrank orbit cues and active orbit cues should not restart mid-phrase
+        return;
+      }
+      if (variation === 'skip' && this.currentVariation === 'skip' && notes <= this.currentNotes) {
+        // let an active skip cue finish unless a strictly larger skip supersedes it
+        return;
+      }
+    }
+
     if (this.revertTimeout) {
       clearTimeout(this.revertTimeout);
       this.revertTimeout = null;
@@ -397,26 +428,53 @@ class ProceduralMusicEngine {
 
     // resume context on user-triggered playback so suspended audio unlocks cleanly
     sfx.resume();
-    this.evaluateCode(variation, notes, difficultyPreset);
+    this.evaluateCode(variation, notes, activeDifficultyPreset);
 
-    if (variation === 'orbit' || variation === 'skip' || variation === 'victory') {
-      const durationMs = 1000; // 1 cycle at 1.0 CPS
+    if (variation === 'orbit' || variation === 'skip') {
+      // revert duration follows the active preset so hard cues clear between rapid hops
+      const durationMs = AUDIO_CONFIG.MUSIC.PRESETS[this.currentDifficultyPreset].EVENT_DURATION_MS;
       this.revertTimeout = setTimeout(() => {
+        this.revertTimeout = null;
+        this.evaluateCode('normal', 0, this.currentDifficultyPreset);
+      }, durationMs);
+    } else if (variation === 'victory') {
+      // subtract scheduler lookahead on hard so one rising pass finishes before reverting
+      const durationMs =
+        this.currentDifficultyPreset === 'hard'
+          ? Math.max(
+              150,
+              Math.round(
+                1000 / Math.max(1, this.lastCps) -
+                  AUDIO_CONFIG.MUSIC.SCHEDULER_LATENCY_SECONDS * 1000,
+              ),
+            )
+          : 1000;
+      this.revertTimeout = setTimeout(() => {
+        this.revertTimeout = null;
         this.evaluateCode('normal', 0, this.currentDifficultyPreset);
       }, durationMs);
     } else if (variation === 'gameover') {
-      // Hush after 6 seconds to allow reverb tail to finish
+      // hush after 6 seconds to allow reverb tail to finish
       this.revertTimeout = setTimeout(() => {
+        this.revertTimeout = null;
         this.hush();
       }, 6000);
     }
   }
 
   stop() {
+    if (this.revertTimeout) {
+      clearTimeout(this.revertTimeout);
+      this.revertTimeout = null;
+    }
     this.strudel?.stop?.();
   }
 
   hush() {
+    if (this.revertTimeout) {
+      clearTimeout(this.revertTimeout);
+      this.revertTimeout = null;
+    }
     this.strudel?.evaluate?.('hush');
   }
 
@@ -551,30 +609,43 @@ export function useProceduralMusic() {
 
   // 3. Harmonic variations for Orbit / Skip
   const lastPlanetIndex = useGameStore((s) => s.lastPlanetIndex);
+  const resetCounter = useGameStore((s) => s.resetCounter);
   const prevLastPlanetIndexRef = useRef(lastPlanetIndex);
+  const previousResetCounterRef = useRef(resetCounter);
 
   useEffect(() => {
+    const previousLastPlanetIndex = prevLastPlanetIndexRef.current;
+    const didLevelReset = resetCounter !== previousResetCounterRef.current;
+
+    // always sync trackers so stale planet indices from a previous level never leak forward
+    prevLastPlanetIndexRef.current = lastPlanetIndex;
+    previousResetCounterRef.current = resetCounter;
+
+    const storeState = useGameStore.getState();
     if (
       !music.isReady() ||
       !musicEnabled ||
-      useGameStore.getState().isFinishing ||
-      useGameStore.getState().gameOver
+      storeState.isFinishing ||
+      storeState.gameOver ||
+      storeState.isStarting ||
+      storeState.isLoadingLevel
     ) {
       return;
     }
 
-    if (lastPlanetIndex !== prevLastPlanetIndexRef.current) {
-      const numSkipped = lastPlanetIndex - prevLastPlanetIndexRef.current - 1;
-
-      if (numSkipped > 0) {
-        const notes = numSkipped * 3;
-        music.playEvent('skip', notes);
-      } else {
-        music.playEvent('orbit');
-      }
+    // ignore level resets, the starting planet of each level, and non-forward index changes
+    if (didLevelReset || lastPlanetIndex <= 1 || lastPlanetIndex <= previousLastPlanetIndex) {
+      return;
     }
-    prevLastPlanetIndexRef.current = lastPlanetIndex;
-  }, [lastPlanetIndex, musicEnabled]);
+
+    const skippedPlanetCount = lastPlanetIndex - previousLastPlanetIndex - 1;
+    if (skippedPlanetCount > 0) {
+      const notes = skippedPlanetCount * 3;
+      music.playEvent('skip', notes);
+    } else {
+      music.playEvent('orbit');
+    }
+  }, [lastPlanetIndex, resetCounter, musicEnabled]);
 
   // 4. Velocity-mapped tempo read non-reactively inside useFrame
   const lastTempoUpdateTimestampMsRef = useRef<number | null>(null);

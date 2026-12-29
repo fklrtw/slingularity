@@ -34,10 +34,14 @@ export function DemoTrajectoryOverlay({ systemRef }: DemoTrajectoryOverlayProps)
   const releaseMarkerRef = useRef<Mesh>(null);
   const targetMarkerRef = useRef<Mesh>(null);
 
-  // pre-allocate line segment pairs: (maxPoints - 1) segments * 2 endpoints * 3 coords
+  // pre-allocate line segment pairs and cumulative line distances for LineDashedMaterial
   const segmentPositions = useMemo(() => {
     const maxSegmentCount = Math.max(1, DEMO_PLAYER_TRAJECTORY_MAX_POINTS - 1);
     return new Float32Array(maxSegmentCount * 2 * 3);
+  }, []);
+  const segmentLineDistances = useMemo(() => {
+    const maxSegmentCount = Math.max(1, DEMO_PLAYER_TRAJECTORY_MAX_POINTS - 1);
+    return new Float32Array(maxSegmentCount * 2);
   }, []);
 
   useFrame(() => {
@@ -69,17 +73,30 @@ export function DemoTrajectoryOverlay({ systemRef }: DemoTrajectoryOverlayProps)
     const sourcePoints = plan.trajectoryPoints;
     const segmentCount = Math.max(0, pointCount - 1);
 
+    let cumulativeDistance = 0;
     for (let segmentIndex = 0; segmentIndex < segmentCount; segmentIndex++) {
       const startSourceOffset = segmentIndex * 3;
       const endSourceOffset = startSourceOffset + 3;
       const writeOffset = segmentIndex * 6;
+      const startX = sourcePoints[startSourceOffset];
+      const startY = sourcePoints[startSourceOffset + 1];
+      const startZ = sourcePoints[startSourceOffset + 2];
+      const endX = sourcePoints[endSourceOffset];
+      const endY = sourcePoints[endSourceOffset + 1];
+      const endZ = sourcePoints[endSourceOffset + 2];
 
-      segmentPositions[writeOffset] = sourcePoints[startSourceOffset];
-      segmentPositions[writeOffset + 1] = sourcePoints[startSourceOffset + 1];
-      segmentPositions[writeOffset + 2] = sourcePoints[startSourceOffset + 2];
-      segmentPositions[writeOffset + 3] = sourcePoints[endSourceOffset];
-      segmentPositions[writeOffset + 4] = sourcePoints[endSourceOffset + 1];
-      segmentPositions[writeOffset + 5] = sourcePoints[endSourceOffset + 2];
+      segmentPositions[writeOffset] = startX;
+      segmentPositions[writeOffset + 1] = startY;
+      segmentPositions[writeOffset + 2] = startZ;
+      segmentPositions[writeOffset + 3] = endX;
+      segmentPositions[writeOffset + 4] = endY;
+      segmentPositions[writeOffset + 5] = endZ;
+
+      // write cumulative line distances in place to avoid computeLineDistances() allocations
+      const distanceWriteOffset = segmentIndex * 2;
+      segmentLineDistances[distanceWriteOffset] = cumulativeDistance;
+      cumulativeDistance += Math.hypot(endX - startX, endY - startY, endZ - startZ);
+      segmentLineDistances[distanceWriteOffset + 1] = cumulativeDistance;
     }
 
     const geometry = geometryRef.current;
@@ -89,14 +106,14 @@ export function DemoTrajectoryOverlay({ systemRef }: DemoTrajectoryOverlayProps)
         if (positionAttribute) {
           positionAttribute.needsUpdate = true;
         }
+        const lineDistanceAttribute = geometry.getAttribute('lineDistance');
+        if (lineDistanceAttribute) {
+          lineDistanceAttribute.needsUpdate = true;
+        }
       }
       if (typeof geometry.setDrawRange === 'function') {
         geometry.setDrawRange(0, segmentCount * 2);
       }
-    }
-
-    if (typeof lineSegmentsRef.current?.computeLineDistances === 'function') {
-      lineSegmentsRef.current.computeLineDistances();
     }
 
     const releaseMarker = releaseMarkerRef.current;
@@ -114,9 +131,10 @@ export function DemoTrajectoryOverlay({ systemRef }: DemoTrajectoryOverlayProps)
 
   return (
     <group ref={groupRef} visible={false} name="demo-trajectory-overlay">
-      <lineSegments ref={lineSegmentsRef} frustumCulled={false}>
+      <lineSegments ref={lineSegmentsRef} frustumCulled={false} matrixAutoUpdate={false}>
         <bufferGeometry ref={geometryRef}>
           <bufferAttribute attach="attributes-position" args={[segmentPositions, 3]} />
+          <bufferAttribute attach="attributes-lineDistance" args={[segmentLineDistances, 1]} />
         </bufferGeometry>
         <lineDashedMaterial
           color={demoTrajectoryLine}

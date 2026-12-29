@@ -71,6 +71,7 @@ describe('useProceduralMusic', () => {
       isFinishing: false,
       gameOver: false,
       lastPlanetIndex: 1,
+      resetCounter: 0,
       velocity: 0,
       ...overrides,
     }) as GameState;
@@ -85,6 +86,9 @@ describe('useProceduralMusic', () => {
     music.strudelWebModule = null;
     // @ts-expect-error Resetting singleton private state for tests
     music.connectedAnalyzerSource = null;
+    music.stop();
+    music.currentVariation = 'normal';
+    music.currentNotes = 0;
     music.currentDifficultyPreset = 'normal';
     music.lastCps = 1.0;
     mockStrudelScheduler.latency = 0.1;
@@ -338,7 +342,7 @@ describe('useProceduralMusic', () => {
     });
   });
 
-  it('keeps the original C minor arrangement for normal difficulty', async () => {
+  it('uses C minor key-change progression and clean two-voice arrangement for normal difficulty', async () => {
     const state = createState({
       settings: {
         ...createState({}).settings,
@@ -357,13 +361,15 @@ describe('useProceduralMusic', () => {
     });
 
     const evaluatedCode = mockStrudelEvaluate.mock.calls[0][0];
-    expect(evaluatedCode).toContain('.scale("C:minor")');
+    expect(evaluatedCode).toContain(
+      `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.normal.BASE_SCALE_PROGRESSION}")`,
+    );
     expect(evaluatedCode).toContain('note(irand(12).segment(8))');
     expect(evaluatedCode).toContain('note(irand(12).segment(4))');
     expect(evaluatedCode).toContain('note("0")');
   });
 
-  it('uses C lydian arrangement and 54-72 BPM range for easy difficulty', async () => {
+  it('uses C lydian dreamy arrangement and 46-62 BPM range for easy difficulty', async () => {
     let currentTimestampMs = 1000;
     const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => currentTimestampMs);
 
@@ -393,40 +399,46 @@ describe('useProceduralMusic', () => {
       });
 
       const initialCode = mockStrudelEvaluate.mock.calls[0][0];
-      expect(initialCode).toContain('.scale("C:lydian")');
-      expect(initialCode).toContain('note(irand(8).segment(4))');
+      expect(initialCode).toContain(
+        `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.easy.BASE_SCALE_PROGRESSION}")`,
+      );
+      expect(initialCode).toContain('note(irand(8).segment(3))');
+      expect(initialCode).toContain('.attack(0.28)');
+      expect(initialCode).toContain('.gain(0.11)');
       expect(initialCode).toContain('note("0 4")');
+      expect(initialCode).toContain('.attack(0.5).decay(1.8).release(0.5).gain(0.09).slow(4)');
+      expect(initialCode).not.toContain('.room(0.9)');
 
-      // midpoint velocity 700 maps to 63 BPM = 63 / 60 cycles per second
+      // midpoint velocity 700 maps to 54 BPM = 54 / 60 cycles per second
       mockStrudelEvaluate.mockClear();
       frameCallback!();
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining(`setcps(${63 / 60})`),
+        expect.stringContaining(`setcps(${54 / 60})`),
       );
 
-      // upper clamp at velocity >= 1000 maps to 72 BPM
+      // upper clamp at velocity >= 1000 maps to 62 BPM
       mockStrudelEvaluate.mockClear();
       currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
       state.velocity = 1200;
       frameCallback!();
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining(`setcps(${72 / 60})`),
+        expect.stringContaining(`setcps(${62 / 60})`),
       );
 
-      // lower clamp at velocity <= 400 maps to 54 BPM
+      // lower clamp at velocity <= 400 maps to 46 BPM
       mockStrudelEvaluate.mockClear();
       currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
       state.velocity = 200;
       frameCallback!();
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining(`setcps(${54 / 60})`),
+        expect.stringContaining(`setcps(${46 / 60})`),
       );
     } finally {
       nowSpy.mockRestore();
     }
   });
 
-  it('uses D minor melodic arrangement and 64-84 BPM range for hard difficulty', async () => {
+  it('uses D minor clean arrangement and 70-92 BPM range for hard difficulty', async () => {
     let currentTimestampMs = 1000;
     const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => currentTimestampMs);
 
@@ -456,33 +468,38 @@ describe('useProceduralMusic', () => {
       });
 
       const initialCode = mockStrudelEvaluate.mock.calls[0][0];
-      expect(initialCode).toContain('.scale("D:minor")');
-      expect(initialCode).toContain('note("0 2 4 7 5 4 2 0")');
-      expect(initialCode).toContain('note("0 0 5 3")');
+      expect(initialCode).toContain(
+        `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.hard.BASE_SCALE_PROGRESSION}")`,
+      );
+      expect(initialCode).toContain('note("0 2 4 7")');
+      expect(initialCode).toContain('note(irand(8).segment(4))');
+      expect(initialCode).toContain('note("0 5")');
+      expect(initialCode).not.toContain('.slow(2)');
+      expect(initialCode).not.toContain('.jux(rev)');
 
-      // midpoint velocity 700 maps to 74 BPM = 74 / 60 cycles per second
+      // midpoint velocity 700 maps to 81 BPM = 81 / 60 cycles per second
       mockStrudelEvaluate.mockClear();
       frameCallback!();
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining(`setcps(${74 / 60})`),
+        expect.stringContaining(`setcps(${81 / 60})`),
       );
 
-      // upper clamp at velocity >= 1000 maps to 84 BPM
+      // upper clamp at velocity >= 1000 maps to 92 BPM
       mockStrudelEvaluate.mockClear();
       currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
       state.velocity = 1200;
       frameCallback!();
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining(`setcps(${84 / 60})`),
+        expect.stringContaining(`setcps(${92 / 60})`),
       );
 
-      // lower clamp at velocity <= 400 maps to 64 BPM
+      // lower clamp at velocity <= 400 maps to 70 BPM
       mockStrudelEvaluate.mockClear();
       currentTimestampMs += AUDIO_CONFIG.MUSIC.TEMPO.UPDATE_INTERVAL_MS;
       state.velocity = 200;
       frameCallback!();
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining(`setcps(${64 / 60})`),
+        expect.stringContaining(`setcps(${70 / 60})`),
       );
     } finally {
       nowSpy.mockRestore();
@@ -508,7 +525,9 @@ describe('useProceduralMusic', () => {
     });
 
     const evaluatedCode = mockStrudelEvaluate.mock.calls[0][0];
-    expect(evaluatedCode).toContain('.scale("C:dorian")');
+    expect(evaluatedCode).toContain(
+      `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.custom.BASE_SCALE_PROGRESSION}")`,
+    );
     expect(evaluatedCode).toContain('note(irand(12).segment(6))');
     expect(evaluatedCode).toContain('note(irand(12).segment(5))');
     expect(evaluatedCode).toContain('note("0 ~ 4 2")');
@@ -549,12 +568,14 @@ describe('useProceduralMusic', () => {
 
     await waitFor(() => {
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining('.scale("D:minor")'),
+        expect.stringContaining(
+          `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.hard.BASE_SCALE_PROGRESSION}")`,
+        ),
       );
     });
   });
 
-  it('uses event scale with active preset bass and reverts to active preset after timeout', () => {
+  it('uses event scale with active preset bass and reverts after preset EVENT_DURATION_MS', () => {
     vi.useFakeTimers();
     try {
       // @ts-expect-error Injecting mock strudel instance for tests
@@ -573,16 +594,33 @@ describe('useProceduralMusic', () => {
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
         expect.stringContaining('.scale("F:major")'),
       );
-      expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining('note("0 0 5 3")'));
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.not.stringContaining('.fast(2)'));
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining('note("0 5")'));
 
+      // hard orbit cue must remain active until EVENT_DURATION_MS elapses
       mockStrudelEvaluate.mockClear();
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(AUDIO_CONFIG.MUSIC.PRESETS.hard.EVENT_DURATION_MS - 1);
+      expect(mockStrudelEvaluate).not.toHaveBeenCalled();
 
+      vi.advanceTimersByTime(1);
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining('.scale("D:minor")'),
+        expect.stringContaining(
+          `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.hard.BASE_SCALE_PROGRESSION}")`,
+        ),
       );
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining('note("0 2 4 7")'));
+
+      // normal preset must still revert after 1000 ms
+      mockStrudelEvaluate.mockClear();
+      music.playEvent('orbit', 0, 'normal');
+      mockStrudelEvaluate.mockClear();
+      vi.advanceTimersByTime(AUDIO_CONFIG.MUSIC.PRESETS.normal.EVENT_DURATION_MS - 1);
+      expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
       expect(mockStrudelEvaluate).toHaveBeenCalledWith(
-        expect.stringContaining('note("0 2 4 7 5 4 2 0")'),
+        expect.stringContaining(
+          `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.normal.BASE_SCALE_PROGRESSION}")`,
+        ),
       );
     } finally {
       vi.useRealTimers();
@@ -620,9 +658,15 @@ describe('useProceduralMusic', () => {
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
         expect.stringContaining('.scale("G:major")'),
       );
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
+        expect.stringContaining('.attack(0.08)'),
+      );
       music.playEvent('skip', 3, 'easy');
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
         expect.stringContaining('.scale("D:major")'),
+      );
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
+        expect.stringContaining('.attack(0.05)'),
       );
       music.playEvent('victory', 0, 'easy');
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
@@ -641,15 +685,18 @@ describe('useProceduralMusic', () => {
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
         expect.stringContaining('.scale("F:major")'),
       );
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(expect.not.stringContaining('.fast(2)'));
       music.playEvent('skip', 3, 'hard');
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
         expect.stringContaining('.scale("A:major")'),
       );
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(expect.not.stringContaining('.fast(2)'));
       music.playEvent('victory', 0, 'hard');
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
         expect.stringContaining('note("D5 F#5 A5 D6")'),
       );
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(expect.stringContaining('note("D3")'));
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(expect.not.stringContaining('~>'));
       expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
         expect.stringContaining('.scale("D:major")'),
       );
@@ -769,6 +816,227 @@ describe('useProceduralMusic', () => {
       expect(mockStrudelEvaluate).toHaveBeenCalledTimes(2);
     } finally {
       nowSpy.mockRestore();
+    }
+  });
+
+  it('does not play orbit cue on the first planet of level 1 or after level reset', async () => {
+    const initialState = createState({ lastPlanetIndex: 0, resetCounter: 0 });
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(initialState),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(initialState);
+
+    const { rerender } = renderHook(() => useProceduralMusic());
+
+    await waitFor(() => {
+      expect(mockInitStrudel).toHaveBeenCalled();
+      expect(mockStrudelEvaluate).toHaveBeenCalled();
+    });
+
+    // transitioning to planet 1 at mission start must not play the orbit cue
+    mockStrudelEvaluate.mockClear();
+    const firstPlanetState = createState({ lastPlanetIndex: 1, resetCounter: 0 });
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(firstPlanetState),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(firstPlanetState);
+    rerender();
+    expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+
+    // advancing to planet 4 in the same level plays skip
+    const skippedState = createState({ lastPlanetIndex: 4, resetCounter: 0 });
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(skippedState),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(skippedState);
+    rerender();
+    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining('.scale("G:major")'));
+
+    // resetting / advancing to next level back to planet 1 must not play orbit or skip
+    mockStrudelEvaluate.mockClear();
+    const nextLevelState = createState({ lastPlanetIndex: 1, resetCounter: 1 });
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(nextLevelState),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(nextLevelState);
+    rerender();
+    expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+
+    // once the prior skip cue clears on the new level, orbiting planet 2 plays orbit cleanly
+    music.playEvent('normal');
+    mockStrudelEvaluate.mockClear();
+    const secondPlanetState = createState({ lastPlanetIndex: 2, resetCounter: 1 });
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(secondPlanetState),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(secondPlanetState);
+    rerender();
+    expect(mockStrudelEvaluate).toHaveBeenCalledWith(expect.stringContaining('.scale("Eb:major")'));
+  });
+
+  it('gives skip cues precedence over orbit cues and prevents active cues from fighting', () => {
+    vi.useFakeTimers();
+    try {
+      // @ts-expect-error Injecting mock strudel instance for tests
+      music.strudel = {
+        evaluate: mockStrudelEvaluate,
+      };
+      const state = createState({
+        settings: {
+          ...createState({}).settings,
+          difficultyPreset: 'hard',
+        },
+      });
+      vi.mocked(useGameStore.getState).mockReturnValue(state);
+
+      // active skip cue blocks an incoming orbit cue from interrupting it
+      music.playEvent('skip', 3, 'hard');
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
+        expect.stringContaining('.scale("A:major")'),
+      );
+      mockStrudelEvaluate.mockClear();
+
+      music.playEvent('orbit', 0, 'hard');
+      expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+
+      // smaller or equal skip cue does not restart an active skip cue
+      music.playEvent('skip', 3, 'hard');
+      expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+
+      // strictly larger skip cue upgrades an active skip cue
+      music.playEvent('skip', 6, 'hard');
+      expect(mockStrudelEvaluate).toHaveBeenCalledTimes(1);
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(expect.stringContaining('note(run(6))'));
+
+      // once the skip cue reverts to normal, a new orbit cue can play
+      mockStrudelEvaluate.mockClear();
+      vi.advanceTimersByTime(AUDIO_CONFIG.MUSIC.PRESETS.hard.EVENT_DURATION_MS);
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.hard.BASE_SCALE_PROGRESSION}")`,
+        ),
+      );
+      mockStrudelEvaluate.mockClear();
+
+      music.playEvent('orbit', 0, 'hard');
+      expect(mockStrudelEvaluate).toHaveBeenCalledTimes(1);
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
+        expect.stringContaining('.scale("F:major")'),
+      );
+
+      // duplicate orbit cue does not restart an active orbit cue
+      mockStrudelEvaluate.mockClear();
+      music.playEvent('orbit', 0, 'hard');
+      expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+
+      // skip cue immediately supersedes an active orbit cue
+      music.playEvent('skip', 3, 'hard');
+      expect(mockStrudelEvaluate).toHaveBeenCalledTimes(1);
+      expect(mockStrudelEvaluate).toHaveBeenLastCalledWith(
+        expect.stringContaining('.scale("A:major")'),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reverts hard victory cue after one cycle while keeping normal at 1000 ms', () => {
+    vi.useFakeTimers();
+    try {
+      // @ts-expect-error Injecting mock strudel instance for tests
+      music.strudel = {
+        evaluate: mockStrudelEvaluate,
+      };
+      const state = createState({
+        settings: {
+          ...createState({}).settings,
+          difficultyPreset: 'hard',
+        },
+      });
+      vi.mocked(useGameStore.getState).mockReturnValue(state);
+
+      // at 1.4 CPS (84 BPM) one cycle minus 250 ms lookahead is 464 ms
+      music.lastCps = 1.4;
+      const expectedHardVictoryDurationMs = Math.max(
+        150,
+        Math.round(
+          1000 / Math.max(1, music.lastCps) - AUDIO_CONFIG.MUSIC.SCHEDULER_LATENCY_SECONDS * 1000,
+        ),
+      );
+      music.playEvent('victory', 0, 'hard');
+      mockStrudelEvaluate.mockClear();
+
+      vi.advanceTimersByTime(expectedHardVictoryDurationMs - 1);
+      expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.hard.BASE_SCALE_PROGRESSION}")`,
+        ),
+      );
+
+      // normal preset victory cue stays at 1000 ms
+      mockStrudelEvaluate.mockClear();
+      music.playEvent('victory', 0, 'normal');
+      mockStrudelEvaluate.mockClear();
+
+      vi.advanceTimersByTime(999);
+      expect(mockStrudelEvaluate).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(mockStrudelEvaluate).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `.scale("${AUDIO_CONFIG.MUSIC.PRESETS.normal.BASE_SCALE_PROGRESSION}")`,
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps per-voice gain and reverb within safe headroom across all presets and variations', () => {
+    const presets = ['easy', 'normal', 'hard', 'custom'] as const;
+    const variations = ['normal', 'orbit', 'skip', 'victory', 'gameover'] as const;
+    const state = createState({ settings: { ...createState({}).settings, musicVolume: 1.0 } });
+    vi.mocked(useGameStore.getState).mockReturnValue(state);
+
+    for (const preset of presets) {
+      for (const variation of variations) {
+        const evaluatedCode = music.getStackCode('C:minor', variation, 3, preset);
+        // strip outer master .gain(1) wrapper before checking per-voice gains
+        const innerPattern = evaluatedCode.replace(/\.gain\(1\)\s*$/, '');
+        const gainMatches = Array.from(innerPattern.matchAll(/\.gain\(([\d.]+)\)/g));
+        for (const match of gainMatches) {
+          expect(Number(match[1])).toBeLessThan(0.4);
+        }
+        const roomMatches = Array.from(innerPattern.matchAll(/\.room\(([\d.]+)\)/g));
+        for (const match of roomMatches) {
+          expect(Number(match[1])).toBeLessThanOrEqual(0.6);
+        }
+      }
+    }
+  });
+
+  it('pairs every delay with fixed delaytime and gives every voice attack/release envelopes', () => {
+    const presets = ['easy', 'normal', 'hard', 'custom'] as const;
+    const variations = ['normal', 'orbit', 'skip', 'victory', 'gameover'] as const;
+    const state = createState({ settings: { ...createState({}).settings, musicVolume: 1.0 } });
+    vi.mocked(useGameStore.getState).mockReturnValue(state);
+
+    for (const preset of presets) {
+      for (const variation of variations) {
+        const evaluatedCode = music.getStackCode('C:minor', variation, 3, preset);
+        const delayCount = (evaluatedCode.match(/\.delay\(/g) ?? []).length;
+        const fixedDelayTimeCount = (evaluatedCode.match(/\.delaytime\(0\.35\)/g) ?? []).length;
+        expect(fixedDelayTimeCount).toBe(delayCount);
+
+        const noteCount = (evaluatedCode.match(/note\(/g) ?? []).length;
+        const attackCount = (evaluatedCode.match(/\.attack\(/g) ?? []).length;
+        const releaseCount = (evaluatedCode.match(/\.release\(/g) ?? []).length;
+        expect(attackCount).toBeGreaterThanOrEqual(noteCount);
+        expect(releaseCount).toBeGreaterThanOrEqual(noteCount);
+      }
     }
   });
 });

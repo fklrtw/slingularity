@@ -10,14 +10,20 @@ import {
 import { PHYSICS_SUN_MASS } from '../entities/sun.config';
 import {
   type AnnihilationResult,
+  advancePhysicsAccumulator,
+  type CollisionImpactResult,
   calculatePlanetNextState,
   checkAnnihilationCollisions,
+  computeCollisionConeVelocity,
+  computeCollisionImpactKinematics,
   computeCometGravityAcceleration,
   configureInterstellarCometPass,
+  createCometGravitySources,
   getCometEllipticalInitialState,
   getCometSunGravitationalParameter,
   getHyperbolicOrbitState,
   getPlanetOrbitState,
+  populateCometGravitySources,
   predictCometTrajectory,
 } from './solar-system-physics';
 
@@ -704,6 +710,290 @@ describe('Celestial Physics (via solar-system-physics)', () => {
       const result = checkAnnihilationCollisionsHelper([p1, p2], new Set(), new Set());
       expect(result.annihilatedRings).toContain(1);
       expect(result.annihilatedPlanets).toContain(0);
+    });
+  });
+
+  describe('advancePhysicsAccumulator', () => {
+    const step = 1 / 600;
+    const maxSteps = 6;
+
+    it('handles normal 60 Hz frame', () => {
+      const result = advancePhysicsAccumulator(0, 1 / 600, step, maxSteps);
+      expect(result.stepCount).toBe(1);
+      expect(result.remainingAccumulator).toBeCloseTo(0, 12);
+    });
+
+    it('accumulates sub-step deltas at 144 Hz without ticking', () => {
+      const subStepDelta = (1 / 144) * 0.1;
+      const result = advancePhysicsAccumulator(0, subStepDelta, step, maxSteps);
+      expect(result.stepCount).toBe(0);
+      expect(result.remainingAccumulator).toBeCloseTo(subStepDelta, 12);
+    });
+
+    it('caps ticks and drops backlog after a 500 ms hitch so the next frame recovers cleanly', () => {
+      const hitchFrameDelta = 0.5 * 0.1;
+      const hitchResult = advancePhysicsAccumulator(0, hitchFrameDelta, step, maxSteps);
+      expect(hitchResult.stepCount).toBe(maxSteps);
+      expect(hitchResult.remainingAccumulator).toBe(0);
+
+      // following normal 60 Hz frame runs 1 tick with no lingering backlog
+      const recoveryResult = advancePhysicsAccumulator(
+        hitchResult.remainingAccumulator,
+        step,
+        step,
+        maxSteps,
+      );
+      expect(recoveryResult.stepCount).toBe(1);
+      expect(recoveryResult.remainingAccumulator).toBeCloseTo(0, 12);
+    });
+
+    it('keeps sub-step remainder when exactly hitting maxSteps without excess backlog', () => {
+      const result = advancePhysicsAccumulator(0, step * maxSteps + step * 0.25, step, maxSteps);
+      expect(result.stepCount).toBe(maxSteps);
+      expect(result.remainingAccumulator).toBeCloseTo(step * 0.25, 12);
+    });
+
+    it('handles exact multiples and zero, negative, or non-finite deltas', () => {
+      const exactResult = advancePhysicsAccumulator(0, step * 3, step, maxSteps);
+      expect(exactResult.stepCount).toBe(3);
+      expect(exactResult.remainingAccumulator).toBeCloseTo(0, 12);
+
+      const zeroResult = advancePhysicsAccumulator(step * 0.5, 0, step, maxSteps);
+      expect(zeroResult.stepCount).toBe(0);
+      expect(zeroResult.remainingAccumulator).toBeCloseTo(step * 0.5, 12);
+
+      const negativeResult = advancePhysicsAccumulator(step * 0.5, -1, step, maxSteps);
+      expect(negativeResult.stepCount).toBe(0);
+      expect(negativeResult.remainingAccumulator).toBeCloseTo(step * 0.5, 12);
+
+      const nanResult = advancePhysicsAccumulator(Number.NaN, Number.NaN, step, maxSteps);
+      expect(nanResult.stepCount).toBe(0);
+      expect(nanResult.remainingAccumulator).toBe(0);
+    });
+  });
+
+  describe('CometGravitySources', () => {
+    it('produces bit-identical acceleration to scanning allBodies with annihilatedPlanets Set', () => {
+      const sunPosition = new Vector3(0, 0, 0);
+      const bodies: CelestialBodyData[] = [
+        {
+          id: 'sun',
+          position: sunPosition.clone(),
+          velocity: new Vector3(),
+          mass: PHYSICS_SUN_MASS,
+          radius: 15,
+          atmosphereRadius: 15,
+          crashRadius: 15,
+          isSun: true,
+        },
+        {
+          id: 'p1',
+          position: new Vector3(120, 40, 0),
+          velocity: new Vector3(),
+          mass: 2600,
+          radius: 8,
+          atmosphereRadius: 40,
+          crashRadius: 9,
+          isPlanet: true,
+        },
+        {
+          id: 'p2-annihilated',
+          position: new Vector3(200, -30, 0),
+          velocity: new Vector3(),
+          mass: 3200,
+          radius: 9,
+          atmosphereRadius: 45,
+          crashRadius: 10,
+          isPlanet: true,
+        },
+        {
+          id: 'p3-dormant',
+          position: new Vector3(160, 120, 0),
+          velocity: new Vector3(),
+          mass: 3500,
+          radius: 7,
+          atmosphereRadius: 35,
+          crashRadius: 8,
+          isPlanet: true,
+          isDormant: true,
+        },
+        {
+          id: 'p4',
+          position: new Vector3(-190, 95, 0),
+          velocity: new Vector3(),
+          mass: 3900,
+          radius: 10,
+          atmosphereRadius: 50,
+          crashRadius: 11,
+          isPlanet: true,
+        },
+        {
+          id: 'c1',
+          position: new Vector3(95, 110, 0),
+          velocity: new Vector3(),
+          mass: 440,
+          radius: 2.5,
+          atmosphereRadius: 5,
+          crashRadius: 3.5,
+          isComet: true,
+        },
+      ];
+      const annihilated = new Set([2]);
+      const gravitySources = createCometGravitySources(2);
+      populateCometGravitySources(bodies, annihilated, gravitySources);
+      // only p1 and p4 remain active gravity sources
+      expect(gravitySources.count).toBe(2);
+
+      const legacyAcceleration = new Vector3();
+      const packedAcceleration = new Vector3();
+      for (let sampleIndex = 0; sampleIndex < 20; sampleIndex++) {
+        const cometX = -150 + sampleIndex * 23.5;
+        const cometY = 140 - sampleIndex * 14.2;
+        computeCometGravityAcceleration(
+          cometX,
+          cometY,
+          sunPosition,
+          PHYSICS_SUN_MASS,
+          bodies,
+          annihilated,
+          legacyAcceleration,
+        );
+        computeCometGravityAcceleration(
+          cometX,
+          cometY,
+          sunPosition,
+          PHYSICS_SUN_MASS,
+          bodies,
+          annihilated,
+          packedAcceleration,
+          gravitySources,
+        );
+        expect(packedAcceleration.x).toBe(legacyAcceleration.x);
+        expect(packedAcceleration.y).toBe(legacyAcceleration.y);
+        expect(packedAcceleration.z).toBe(legacyAcceleration.z);
+      }
+    });
+  });
+
+  describe('computeCollisionImpactKinematics', () => {
+    it('conserves linear momentum for head-on and glancing impacts', () => {
+      const positionA = new Vector3(0, 0, 0);
+      const velocityA = new Vector3(320, 40, 0);
+      const massA = 150;
+      const positionB = new Vector3(10, 6, 0);
+      const velocityB = new Vector3(-130, -10, 0);
+      const massB = 440;
+
+      const outVelocityA = new Vector3();
+      const outVelocityB = new Vector3();
+      const result: CollisionImpactResult = {
+        impactSpeedScaleA: 1,
+        impactSpeedScaleB: 1,
+        relativeSpeed: 0,
+      };
+
+      computeCollisionImpactKinematics(
+        positionA,
+        velocityA,
+        massA,
+        positionB,
+        velocityB,
+        massB,
+        outVelocityA,
+        outVelocityB,
+        result,
+      );
+
+      // total linear momentum must be strictly conserved in both axes
+      const initialMomentumX = massA * velocityA.x + massB * velocityB.x;
+      const initialMomentumY = massA * velocityA.y + massB * velocityB.y;
+      const finalMomentumX = massA * outVelocityA.x + massB * outVelocityB.x;
+      const finalMomentumY = massA * outVelocityA.y + massB * outVelocityB.y;
+      expect(finalMomentumX).toBeCloseTo(initialMomentumX, 6);
+      expect(finalMomentumY).toBeCloseTo(initialMomentumY, 6);
+      // lighter body A scales debris energy higher than heavier body B
+      expect(result.impactSpeedScaleA).toBeGreaterThan(result.impactSpeedScaleB);
+    });
+
+    it('records direct body-body collision pairs in checkAnnihilationCollisions', () => {
+      const bodyA: CelestialBodyData = {
+        id: 'p1',
+        position: new Vector3(0, 0, 0),
+        radius: 10,
+        mass: 2200,
+        velocity: new Vector3(10, 0, 0),
+        atmosphereRadius: 15,
+        crashRadius: 10,
+      };
+      const bodyB: CelestialBodyData = {
+        id: 'c1',
+        position: new Vector3(14, 0, 0),
+        radius: 6,
+        mass: 440,
+        velocity: new Vector3(-100, 0, 0),
+        atmosphereRadius: 12,
+        crashRadius: 6,
+        isComet: true,
+      };
+      const outResult: AnnihilationResult = {
+        annihilatedPlanets: [],
+        annihilatedRings: [],
+        collisionPairsA: [],
+        collisionPairsB: [],
+      };
+
+      checkAnnihilationCollisions([bodyA, bodyB], new Set(), new Set(), outResult);
+      expect(outResult.collisionPairsA).toEqual([0]);
+      expect(outResult.collisionPairsB).toEqual([1]);
+      expect(outResult.annihilatedPlanets).toContain(0);
+      expect(outResult.annihilatedPlanets).toContain(1);
+    });
+
+    it('handles zero total mass without NaN values', () => {
+      const outVelocityA = new Vector3();
+      const outVelocityB = new Vector3();
+      const result: CollisionImpactResult = {
+        impactSpeedScaleA: 0,
+        impactSpeedScaleB: 0,
+        relativeSpeed: 0,
+      };
+
+      computeCollisionImpactKinematics(
+        new Vector3(0, 0, 0),
+        new Vector3(25, -10, 0),
+        0,
+        new Vector3(5, 0, 0),
+        new Vector3(-5, 10, 0),
+        0,
+        outVelocityA,
+        outVelocityB,
+        result,
+      );
+
+      expect(outVelocityA.x).toBe(25);
+      expect(outVelocityB.x).toBe(-5);
+      expect(result.impactSpeedScaleA).toBe(1.0);
+      expect(result.impactSpeedScaleB).toBe(1.0);
+    });
+
+    it('preserves pre-collision speed and heading against immovable heavy bodies', () => {
+      const coneVelocity = new Vector3();
+      computeCollisionConeVelocity(new Vector3(0, 600, 0), new Vector3(0, 0, 0), 600, coneVelocity);
+      expect(coneVelocity.x).toBeCloseTo(0, 5);
+      expect(coneVelocity.y).toBeGreaterThan(600);
+    });
+
+    it('blends cone heading toward deflected post-impact velocity', () => {
+      const coneVelocity = new Vector3();
+      computeCollisionConeVelocity(
+        new Vector3(0, 400, 0),
+        new Vector3(400, 0, 0),
+        565,
+        coneVelocity,
+      );
+      expect(coneVelocity.x).toBeGreaterThan(0);
+      expect(coneVelocity.y).toBeGreaterThan(0);
+      expect(coneVelocity.length()).toBeGreaterThan(400);
     });
   });
 });

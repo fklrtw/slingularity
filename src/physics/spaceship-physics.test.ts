@@ -196,6 +196,7 @@ describe('Spaceship Physics', () => {
         steeringPlanetIndex: null,
         orbitingPlanetIndex: 0,
         crashedIntoPlanet: false,
+        crashedPlanetIndex: null,
         entryPhase: null,
         entrySpeed: null,
         entryRadius: null,
@@ -239,6 +240,7 @@ describe('Spaceship Physics', () => {
         steeringPlanetIndex: null,
         orbitingPlanetIndex: 0,
         crashedIntoPlanet: false,
+        crashedPlanetIndex: null,
         entryPhase: null,
         entrySpeed: null,
         entryRadius: null,
@@ -586,6 +588,7 @@ describe('Spaceship Physics', () => {
         steeringPlanetIndex: null,
         orbitingPlanetIndex: 0,
         crashedIntoPlanet: false,
+        crashedPlanetIndex: null,
       };
 
       for (let step = 0; step < 60; step++) {
@@ -1140,6 +1143,93 @@ describe('Spaceship Physics', () => {
       });
 
       expect(factor).toBe(0);
+    });
+  });
+
+  describe('crashedPlanetIndex detection', () => {
+    const createSunFixture = (): CelestialBodyData => ({
+      id: 'sun',
+      position: new Vector3(0, 0, 0),
+      velocity: new Vector3(0, 0, 0),
+      mass: 20000,
+      radius: 10,
+      atmosphereRadius: 10,
+      crashRadius: 10,
+      isSun: true,
+    });
+
+    it('returns the exact Comet index when a high-speed grazing hit exits crashRadius after integration', () => {
+      const cometBody: CelestialBodyData = {
+        id: 'c1',
+        position: new Vector3(100, 0, 0),
+        velocity: new Vector3(0, 0, 0),
+        mass: 440,
+        radius: 2.5,
+        atmosphereRadius: 5,
+        crashRadius: 3.0,
+        isComet: true,
+        isPlanet: false,
+      };
+      const planets = [createSunFixture(), cometBody];
+      const currentPos = new Vector3(100, -2.5, 0);
+      const currentVel = new Vector3(0, 600, 0);
+
+      const result = calculateNextState({
+        currentPos,
+        currentVel,
+        dt: 0.02,
+        planets,
+        orbitingPlanetIndex: null,
+        annihilatedPlanets: new Set(),
+        level: 1,
+        orbitAngle: null,
+        orbitDirection: 1,
+        capturedSpeed: null,
+        currentOrbitRadius: null,
+        steeringPlanetIndex: null,
+        difficulty: DIFFICULTY_PRESETS.hard,
+      });
+
+      // post-integration position has moved far outside crashRadius
+      expect(currentPos.distanceTo(cometBody.position)).toBeGreaterThan(cometBody.crashRadius);
+      expect(result.crashedIntoPlanet).toBe(true);
+      expect(result.crashedPlanetIndex).toBe(1);
+    });
+
+    it('detects a hit when post-integration position enters a body crashRadius', () => {
+      const cometBody: CelestialBodyData = {
+        id: 'c1',
+        position: new Vector3(100, 0, 0),
+        velocity: new Vector3(0, 0, 0),
+        mass: 440,
+        radius: 2.5,
+        atmosphereRadius: 5,
+        crashRadius: 3.0,
+        isComet: true,
+        isPlanet: false,
+      };
+      const planets = [createSunFixture(), cometBody];
+      const currentPos = new Vector3(100, -3.2, 0);
+      const currentVel = new Vector3(0, 200, 0);
+
+      const result = calculateNextState({
+        currentPos,
+        currentVel,
+        dt: 0.005,
+        planets,
+        orbitingPlanetIndex: null,
+        annihilatedPlanets: new Set(),
+        level: 1,
+        orbitAngle: null,
+        orbitDirection: 1,
+        capturedSpeed: null,
+        currentOrbitRadius: null,
+        steeringPlanetIndex: null,
+        difficulty: DIFFICULTY_PRESETS.hard,
+      });
+
+      expect(result.crashedIntoPlanet).toBe(true);
+      expect(result.crashedPlanetIndex).toBe(1);
     });
   });
 });

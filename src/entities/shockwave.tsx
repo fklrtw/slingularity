@@ -11,16 +11,21 @@ import { useThemeColors } from '../hooks/use-theme-colors';
 import { useGameStore } from '../store';
 import { paintFragmentShader, planeVertexShader } from './planet';
 import {
+  SHOCKWAVE_ANNIHILATION_PHASE1_DURATION,
+  SHOCKWAVE_COLLISION_PHASE1_MIN_DURATION,
   SHOCKWAVE_CONE_EDGE_SOFTNESS,
+  SHOCKWAVE_CONE_EXPANSION_SPEED_MULTIPLIER,
   SHOCKWAVE_CONE_FALLBACK_HALF_ANGLE,
   SHOCKWAVE_CONE_HALF_SPEED,
   SHOCKWAVE_CONE_LENGTH_REFERENCE_SPEED,
   SHOCKWAVE_CONE_MAX_LENGTH_MULTIPLIER,
+  SHOCKWAVE_CONE_MIN_EXPANSION_DURATION,
   SHOCKWAVE_CONE_MIN_HALF_ANGLE,
   SHOCKWAVE_PLANET_DEFORM_HALF_SPEED,
   SHOCKWAVE_PLANET_MAX_FORWARD_DEFORM,
   SHOCKWAVE_SEGMENTS,
 } from './shockwave.config';
+import { SPACESHIP_SPEED_MULTIPLIER } from './spaceship.config';
 
 /**
  * Computed cone geometry parameters for an Annihilation shockwave
@@ -84,6 +89,54 @@ export function calculatePlanetAnnihilationDeform(speed: number): number {
   return speedFactor * SHOCKWAVE_PLANET_MAX_FORWARD_DEFORM;
 }
 
+/**
+ * Computes velocity-scaled expansion duration so fast crash cones rush outward ahead of impact
+ *
+ * Adds the object's scaled world speed onto the baseline wavefront speed and clamps the
+ * resulting duration so ultra-fast collisions remain readable.
+ * @param coneReach - forward reach of the cone in world units
+ * @param effectiveSpeed - effective pre-collision and impact speed in simulation units per second
+ * @param baseDuration - baseline expansion duration in seconds for stationary bursts
+ */
+export function calculateShockwaveExpansionDuration(
+  coneReach: number,
+  effectiveSpeed: number,
+  baseDuration: number,
+): number {
+  if (effectiveSpeed <= 1e-4 || coneReach <= 0) {
+    return baseDuration;
+  }
+
+  const baseWavefrontSpeed = coneReach / Math.max(baseDuration, 0.01);
+  const velocityWavefrontSpeed =
+    effectiveSpeed * SPACESHIP_SPEED_MULTIPLIER * SHOCKWAVE_CONE_EXPANSION_SPEED_MULTIPLIER;
+  const wavefrontSpeed = baseWavefrontSpeed + velocityWavefrontSpeed;
+  return Math.max(
+    SHOCKWAVE_CONE_MIN_EXPANSION_DURATION,
+    Math.min(baseDuration, coneReach / wavefrontSpeed),
+  );
+}
+
+/**
+ * Computes Phase 1 collapse duration, shortening it for high-speed celestial collisions
+ * @param effectiveSpeed - effective pre-collision and impact speed in simulation units per second
+ * @param isCollision - true when the body was Annihilated by a physical collision
+ */
+export function calculateCollisionPhase1Duration(
+  effectiveSpeed: number,
+  isCollision: boolean,
+): number {
+  if (!isCollision || effectiveSpeed <= 1e-4) {
+    return SHOCKWAVE_ANNIHILATION_PHASE1_DURATION;
+  }
+
+  const speedFactor = effectiveSpeed / (effectiveSpeed + SHOCKWAVE_CONE_HALF_SPEED);
+  return (
+    SHOCKWAVE_ANNIHILATION_PHASE1_DURATION -
+    speedFactor * (SHOCKWAVE_ANNIHILATION_PHASE1_DURATION - SHOCKWAVE_COLLISION_PHASE1_MIN_DURATION)
+  );
+}
+
 // hoist static shockwave geometries to module scope to avoid reallocating GPU buffers on remount
 const sharedShockwaveCircleGeometry = new CircleGeometry(1, SHOCKWAVE_SEGMENTS);
 const sharedShockwaveWedgeGeometry = new CircleGeometry(
@@ -144,6 +197,6 @@ export const Shockwave = forwardRef<Mesh>((_props, ref) => {
     };
   }, [material]);
 
-  return <mesh ref={ref} geometry={geometry} material={material} visible={false} />;
+  return <mesh ref={ref} geometry={geometry} material={material} visible={false} renderOrder={1} />;
 });
 Shockwave.displayName = 'Shockwave';

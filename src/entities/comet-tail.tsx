@@ -66,6 +66,9 @@ export function CometTail({
   const headRef = useRef(0);
   const lastUpdateRef = useRef(0);
   const wasActiveRef = useRef(false);
+  // start at phase 1 so the first frame updates immediately and subsequent ticks run at ~30 Hz
+  const frameCountRef = useRef(1);
+  const accumulatedDeltaRef = useRef(0);
 
   const scratchMatrix = useMemo(() => new Matrix4(), []);
   const scratchColor = useMemo(() => new Color(), []);
@@ -77,8 +80,16 @@ export function CometTail({
       return;
     }
 
+    // accumulate frame delta across skipped frames so particle speed matches wall-clock time
+    accumulatedDeltaRef.current += Math.min(delta, 0.1);
+    frameCountRef.current++;
+    if (frameCountRef.current % 2 !== 0) {
+      return; // ~30 Hz throttle
+    }
+
     const time = state.clock.getElapsedTime();
-    const dt = Math.min(delta, 0.1);
+    const dt = accumulatedDeltaRef.current;
+    accumulatedDeltaRef.current = 0;
     const segments = segmentsRef.current;
 
     // adjust wind speed based on sun status

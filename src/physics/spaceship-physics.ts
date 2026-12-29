@@ -54,6 +54,8 @@ export interface SpaceshipMovementResult {
   steeringPlanetIndex: number | null;
   orbitingPlanetIndex: number | null;
   crashedIntoPlanet: boolean;
+  /** index of the planet or Comet hit during this tick, or null if no non-Sun crash occurred */
+  crashedPlanetIndex: number | null;
   entryPhase?: 'shallow' | 'steep' | 'orbiting' | null;
   entrySpeed?: number | null;
   entryRadius?: number | null;
@@ -280,6 +282,7 @@ export function applyAnnihilationBoost(
     currentOrbitRadius: null,
     steeringPlanetIndex: null,
     crashedIntoPlanet: false,
+    crashedPlanetIndex: null,
     orbitingPlanetIndex: null,
     entryPhase: null,
     entrySpeed: null,
@@ -309,6 +312,7 @@ export function calculateNewtonianNextState(
   } = params;
 
   let crashedIntoPlanet = false;
+  let crashedPlanetIndex: number | null = null;
 
   // priority one-time annihilation boost while inside the just-annihilated planet Atmosphere
   if (lastAnnihilatedPlanetIndex !== null && lastAnnihilatedPlanetIndex !== undefined) {
@@ -361,6 +365,9 @@ export function calculateNewtonianNextState(
     if (!body.isSun) {
       if (distanceSquared < body.crashRadius * body.crashRadius) {
         crashedIntoPlanet = true;
+        if (crashedPlanetIndex === null) {
+          crashedPlanetIndex = index;
+        }
       }
 
       // smoothstep outer gravity funnel strictly outside the Atmosphere boundary
@@ -414,6 +421,22 @@ export function calculateNewtonianNextState(
 
   currentPos.addScaledVector(currentVel, dt);
 
+  // check post-integration position as well so high-speed grazing hits are never missed
+  if (!crashedIntoPlanet) {
+    for (let index = 0; index < planets.length; index++) {
+      const body = planets[index];
+      if (body.isSun || body.isDormant || annihilatedPlanets.has(index)) {
+        continue;
+      }
+      const postDistanceSquared = currentPos.distanceToSquared(body.position);
+      if (postDistanceSquared < body.crashRadius * body.crashRadius) {
+        crashedIntoPlanet = true;
+        crashedPlanetIndex = index;
+        break;
+      }
+    }
+  }
+
   return {
     orbitAngle: null,
     orbitDirection: 1,
@@ -422,6 +445,7 @@ export function calculateNewtonianNextState(
     steeringPlanetIndex: null,
     orbitingPlanetIndex: null,
     crashedIntoPlanet,
+    crashedPlanetIndex,
     entryPhase: null,
     entrySpeed: null,
     entryRadius: null,
@@ -714,19 +738,21 @@ export function calculateSimplifiedNextState(
   currentOrbitRadius = nextDistance;
   capturedSpeed = currentVel.length();
 
-  // check collisions against every active planet
+  // check collisions against every active non-Sun planet or Comet
   let crashedIntoPlanet = false;
+  let crashedPlanetIndex: number | null = null;
   for (let index = 0; index < planets.length; index++) {
     if (annihilatedPlanets.has(index)) {
       continue;
     }
     const planet = planets[index];
-    if (planet.isDormant) {
+    if (planet.isSun || planet.isDormant) {
       continue;
     }
     const distanceSquaredToPlanet = currentPos.distanceToSquared(planet.position);
     if (distanceSquaredToPlanet < planet.crashRadius * planet.crashRadius) {
       crashedIntoPlanet = true;
+      crashedPlanetIndex = index;
       break;
     }
   }
@@ -750,6 +776,7 @@ export function calculateSimplifiedNextState(
       steeringPlanetIndex: null,
       orbitingPlanetIndex: null,
       crashedIntoPlanet: false,
+      crashedPlanetIndex: null,
       entryPhase: null,
       entrySpeed: null,
       entryRadius: null,
@@ -765,6 +792,7 @@ export function calculateSimplifiedNextState(
     steeringPlanetIndex: null,
     orbitingPlanetIndex: crashedIntoPlanet ? null : orbitingPlanetIndex,
     crashedIntoPlanet,
+    crashedPlanetIndex,
     entryPhase: 'orbiting',
     entrySpeed,
     entryRadius,

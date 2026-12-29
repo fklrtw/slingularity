@@ -106,6 +106,19 @@ export function OffscreenTargetIndicator({ offscreenTargetRef }: OffscreenTarget
 
   useEffect(() => {
     let animationFrameId = 0;
+    let viewportWidth = window.innerWidth;
+    let viewportHeight = window.innerHeight;
+    let lastVisible: boolean | null = null;
+    let lastIsPortal: boolean | null = null;
+    let lastIndicatorTransform = '';
+    let lastChevronTransform = '';
+
+    // cache viewport dimensions on resize so the frame loop never triggers forced layout
+    const handleResize = () => {
+      viewportWidth = window.innerWidth;
+      viewportHeight = window.innerHeight;
+    };
+    window.addEventListener('resize', handleResize);
 
     const updateIndicator = () => {
       const indicatorElement = indicatorRef.current;
@@ -114,18 +127,33 @@ export function OffscreenTargetIndicator({ offscreenTargetRef }: OffscreenTarget
       const targetState = offscreenTargetRef.current;
 
       if (indicatorElement && chevronElement && distanceElement && targetState) {
-        indicatorElement.classList.toggle('is-visible', targetState.visible);
-        indicatorElement.classList.toggle('is-portal', targetState.isPortal);
+        if (targetState.visible !== lastVisible) {
+          indicatorElement.classList.toggle('is-visible', targetState.visible);
+          lastVisible = targetState.visible;
+        }
+        if (targetState.isPortal !== lastIsPortal) {
+          indicatorElement.classList.toggle('is-portal', targetState.isPortal);
+          lastIsPortal = targetState.isPortal;
+        }
 
         if (targetState.visible) {
           const { x, y, angleDegrees } = computeOffscreenIndicatorScreenPosition(
             targetState.normalizedDeviceX,
             targetState.normalizedDeviceY,
-            window.innerWidth,
-            window.innerHeight,
+            viewportWidth,
+            viewportHeight,
           );
-          indicatorElement.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
-          chevronElement.style.transform = `rotate(${angleDegrees}deg)`;
+          const nextIndicatorTransform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+          if (nextIndicatorTransform !== lastIndicatorTransform) {
+            indicatorElement.style.transform = nextIndicatorTransform;
+            lastIndicatorTransform = nextIndicatorTransform;
+          }
+
+          const nextChevronTransform = `rotate(${angleDegrees.toFixed(1)}deg)`;
+          if (nextChevronTransform !== lastChevronTransform) {
+            chevronElement.style.transform = nextChevronTransform;
+            lastChevronTransform = nextChevronTransform;
+          }
 
           // avoid unnecessary DOM text mutations when the formatted readout is unchanged
           const formattedDistance = formatOffscreenTargetDistance(targetState.distance);
@@ -142,6 +170,7 @@ export function OffscreenTargetIndicator({ offscreenTargetRef }: OffscreenTarget
     animationFrameId = window.requestAnimationFrame(updateIndicator);
     return () => {
       window.cancelAnimationFrame(animationFrameId);
+      window.removeEventListener('resize', handleResize);
     };
   }, [offscreenTargetRef]);
 

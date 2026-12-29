@@ -295,13 +295,12 @@ describe('useOrbitLinesEffects', () => {
     renderHook(() => useOrbitLinesEffects({ systemData, bufferData, geometry }));
 
     const perFrameDelta = (PLANETS_ORBIT_LINE_FADE_DURATION_SECONDS / 4) * 0.25;
-    // first 3 frames are throttled
-    frameCallback({} as unknown as FiberType.RootState, perFrameDelta);
+    // first 2 frames are throttled (frameCountRef starts at phase 1 for staggering)
     frameCallback({} as unknown as FiberType.RootState, perFrameDelta);
     frameCallback({} as unknown as FiberType.RootState, perFrameDelta);
     expect(setDrawRangeSpy).not.toHaveBeenCalled();
 
-    // 4th frame triggers update (~15 Hz): p1 begins fading and stays drawn
+    // 3rd frame triggers the first staggered update (~15 Hz): p1 begins fading and stays drawn
     frameCallback({} as unknown as FiberType.RootState, perFrameDelta);
     expect(setDrawRangeSpy).toHaveBeenCalledTimes(1);
     expect(setDrawRangeSpy).toHaveBeenCalledWith(0, 16);
@@ -464,6 +463,75 @@ describe('useOrbitLinesEffects', () => {
     // pre-allocated Float32Array must be reused in place
     expect(bufferData.positions).toBe(originalPositions);
     expect(bufferData.positions[0]).not.toBeCloseTo(initialX, 1);
+  });
+
+  it('refreshes active Comet predicted arcs on consecutive ~15 Hz ticks without a 5 Hz sub-throttle', () => {
+    const cometSystem = {
+      planets: [
+        {
+          isSun: true,
+          position: new Vector3(0, 0, 0),
+          velocity: new Vector3(),
+          mass: PHYSICS_SUN_MASS,
+          radius: 15,
+          semiMajorAxis: 0,
+          semiMinorAxis: 0,
+        },
+        {
+          id: 'c1',
+          isComet: true,
+          isInterstellar: false,
+          isDormant: false,
+          position: new Vector3(200, 0, 0),
+          velocity: new Vector3(0, 260, 0),
+          mass: 440,
+          radius: 2.5,
+          semiMajorAxis: 200,
+          semiMinorAxis: 120,
+          focusOffset: 100,
+          orbitRotation: 0,
+          orbitVersion: 1,
+          color: '#66f5ff',
+        },
+      ],
+      counter: 0,
+    } as unknown as SystemRefData;
+
+    const activeState = {
+      annihilatedPlanets: new Set<number>(),
+      resetCounter: 0,
+      gameStarted: true,
+      isLoadingLevel: false,
+      settingsMenuOpen: false,
+      privacyMenuOpen: false,
+      creditsMenuOpen: false,
+    } as unknown as GameState;
+    vi.mocked(useGameStore).mockImplementation((selector: (state: GameState) => unknown) =>
+      selector(activeState),
+    );
+    // biome-ignore lint/suspicious/noExplicitAny: attach mock state to mocked store
+    (useGameStore as any).__mockState = activeState;
+
+    const bufferData = buildOrbitLinesBufferData(cometSystem.planets, '#555555', 4);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(bufferData.positions, 3));
+    geometry.setAttribute('color', new BufferAttribute(bufferData.colors, 4));
+    geometry.setAttribute('lineDistance', new BufferAttribute(bufferData.lineDistances, 1));
+    const setDrawRangeSpy = vi.spyOn(geometry, 'setDrawRange');
+
+    renderHook(() => useOrbitLinesEffects({ systemData: cometSystem, bufferData, geometry }));
+
+    // first ~15 Hz tick (frameCountRef starts at 1, triggers on 3rd frame)
+    for (let frameIndex = 0; frameIndex < 3; frameIndex++) {
+      frameCallback({} as unknown as FiberType.RootState, 0.016);
+    }
+    expect(setDrawRangeSpy).toHaveBeenCalledTimes(1);
+
+    // second consecutive ~15 Hz tick (4 frames later) must refresh again
+    for (let frameIndex = 0; frameIndex < 4; frameIndex++) {
+      frameCallback({} as unknown as FiberType.RootState, 0.016);
+    }
+    expect(setDrawRangeSpy).toHaveBeenCalledTimes(2);
   });
 
   it('should fade out interstellar Comet trajectory smoothly on dormancy and compact it out at zero', () => {

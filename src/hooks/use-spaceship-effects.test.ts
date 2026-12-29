@@ -2,11 +2,24 @@ import type * as FiberType from '@react-three/fiber';
 import { type RenderCallback, useFrame } from '@react-three/fiber';
 import { act, renderHook } from '@testing-library/react';
 import type { RefObject } from 'react';
-import { Color, type Mesh, MeshStandardMaterial, ShaderMaterial, Vector3 } from 'three';
+import {
+  Color,
+  type Group,
+  type Mesh,
+  type MeshBasicMaterial,
+  MeshStandardMaterial,
+  ShaderMaterial,
+  Vector3,
+} from 'three';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { GAME_OVER_SCREEN_TRANSITION_DIE_DELAY } from '../components/ui/game-over-screen.config';
 import {
+  calculateAnnihilationConeParameters,
+  calculateShockwaveExpansionDuration,
+} from '../entities/shockwave';
+import {
   SHOCKWAVE_CONE_EDGE_SOFTNESS,
+  SHOCKWAVE_CONE_MIST_OPACITY,
   SHOCKWAVE_MAX_SCALE,
   SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
 } from '../entities/shockwave.config';
@@ -101,9 +114,9 @@ describe('useSpaceshipEffects', () => {
     expect(spaceshipRef.current?.position.y).toBe(456);
   });
 
-  it('should apply scale pulse during boost', () => {
+  it('should keep spaceship scale constant and drive afterburner plumes and boost refs during boost', () => {
     triggerBoostRef.current = true;
-    renderHook(() =>
+    const { result } = renderHook(() =>
       useSpaceshipEffects({
         posRef,
         velRef,
@@ -115,21 +128,38 @@ describe('useSpaceshipEffects', () => {
       }),
     );
 
-    // First frame triggers boost
+    const mockPlumesGroup = { visible: false, scale: { set: vi.fn() } } as unknown as Group;
+    const mockOuterMaterial = { opacity: 0 } as unknown as MeshBasicMaterial;
+    const mockInnerMaterial = { opacity: 0 } as unknown as MeshBasicMaterial;
+    result.current.boostPlumesGroupRef.current = mockPlumesGroup;
+    result.current.boostPlumeOuterMaterialRef.current = mockOuterMaterial;
+    result.current.boostPlumeInnerMaterialRef.current = mockInnerMaterial;
+    const initialBoostEventCount = result.current.boostEventCounterRef.current;
+
+    // first frame triggers boost
     vi.spyOn(performance, 'now').mockReturnValue(0);
     frameCallback({} as unknown as FiberType.RootState, 0.016);
 
-    // Check scale after some boost time (peak of sine is at half duration)
-    vi.spyOn(performance, 'now').mockReturnValue(0);
+    expect(result.current.boostEventCounterRef.current).toBe(initialBoostEventCount + 1);
+    expect(result.current.boostIntensityRef.current).toBeGreaterThan(0);
+    expect(mockPlumesGroup.visible).toBe(true);
+    expect(mockOuterMaterial.opacity).toBeGreaterThan(0);
+    expect(mockInnerMaterial.opacity).toBeGreaterThan(0);
+
+    // mid-boost frame keeps hull scale strictly at (1, 1, 1)
     frameCallback({} as unknown as FiberType.RootState, SPACESHIP_BOOST_EFFECT_DURATION * 0.5);
 
-    // We expect scale to be increased
     const scaleSetMock = spaceshipRef.current?.scale.set as unknown as Mock;
-    const calls = scaleSetMock.mock.calls;
-    const lastCall = calls[calls.length - 1];
-    expect(lastCall[0]).toBeGreaterThan(1.0);
-    expect(lastCall[1]).toBeGreaterThan(1.0);
-    expect(lastCall[2]).toBeGreaterThan(1.0);
+    const lastCall = scaleSetMock.mock.calls[scaleSetMock.mock.calls.length - 1];
+    expect(lastCall).toEqual([1, 1, 1]);
+
+    // advance past boost duration and step once more to execute the idle-hide transition
+    frameCallback({} as unknown as FiberType.RootState, SPACESHIP_BOOST_EFFECT_DURATION);
+    frameCallback({} as unknown as FiberType.RootState, 0.016);
+    expect(result.current.boostIntensityRef.current).toBe(0);
+    expect(mockPlumesGroup.visible).toBe(false);
+    expect(mockOuterMaterial.opacity).toBe(0);
+    expect(mockInnerMaterial.opacity).toBe(0);
   });
 
   it('should hide spaceship when level is finished', () => {
@@ -387,16 +417,24 @@ describe('useSpaceshipEffects', () => {
     const delta = 0.02;
     frameCallback({} as unknown as FiberType.RootState, delta);
 
+    const expectedConeParameters = calculateAnnihilationConeParameters(400);
+    const expectedConeReach = SHOCKWAVE_MAX_SCALE * expectedConeParameters.coneLengthMultiplier;
+    const expectedExpansionDuration = calculateShockwaveExpansionDuration(
+      expectedConeReach,
+      400,
+      SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
+    );
+
     expect(shockwaveMock.visible).toBe(true);
     expect(shockwaveMock.rotation.z).toBeCloseTo(Math.PI / 2, 5);
     expect(shockwaveMock.scale.x).toBeGreaterThan(SHOCKWAVE_MAX_SCALE);
     expect(shaderMaterial.uniforms.uConeHalfAngle.value).toBeLessThan(Math.PI);
     expect(shaderMaterial.uniforms.uProgress.value).toBeCloseTo(
-      delta / SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
+      delta / expectedExpansionDuration,
       4,
     );
     expect(shaderMaterial.uniforms.uInnerProgress.value).toBe(0);
-    expect(shaderMaterial.uniforms.uOpacity.value).toBeLessThan(1.0);
+    expect(shaderMaterial.uniforms.uOpacity.value).toBeLessThanOrEqual(SHOCKWAVE_CONE_MIST_OPACITY);
     expect(shockwaveMock.position.x).toBe(5);
     expect(shockwaveMock.position.y).toBe(15);
     expect(emitAnnihilationDebris).toHaveBeenCalledTimes(1);

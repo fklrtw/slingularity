@@ -427,4 +427,49 @@ describe('usePortalEffects', () => {
     );
     expect(meshRef.current?.visible).toBe(false);
   });
+
+  it('should restore end portal scale and visibility when resetCounter increments after finishing', () => {
+    const meshRef = { current: createMockGroup() } as RefObject<Group>;
+    const visualsRef = { current: createMockGroup() } as RefObject<Group>;
+    const coreRef = { current: createMockMesh() } as RefObject<Mesh>;
+
+    const baseState = {
+      resetCounter: 0,
+      isFinishing: true,
+      isStarting: false,
+      levelFinished: false,
+      isPortalAnnihilated: false,
+      gameStarted: true,
+      settingsMenuOpen: false,
+      portalPosition: new Vector3(200, 0, 0),
+    } as unknown as GameState;
+    vi.mocked(useGameStore).mockImplementation((selector: (s: GameState) => unknown) =>
+      selector(baseState),
+    );
+    (useGameStore as any).__mockState = baseState;
+
+    const { rerender } = renderHook(
+      ({ resetCounter }: { resetCounter: number }) =>
+        usePortalEffects({
+          type: 'end',
+          systemRef,
+          meshRef,
+          visualsRef,
+          coreRef,
+          resetCounter,
+        }),
+      { initialProps: { resetCounter: 0 } },
+    );
+
+    // collapse end portal during level completion
+    meshRef.current.scale.set(0.001, 0.001, 0.001);
+    meshRef.current.visible = false;
+
+    // simulate next level reset without unmounting Portal
+    rerender({ resetCounter: 1 });
+    expect(meshRef.current.visible).toBe(true);
+    expect(meshRef.current.scale.x).toBe(1);
+    expect(meshRef.current.scale.y).toBe(1);
+    expect(meshRef.current.scale.z).toBe(1);
+  });
 });

@@ -29,6 +29,24 @@ import { useThemeColors } from '../../hooks/use-theme-colors';
 import { useGameStore } from '../../store';
 import { seededRandom } from '../../utils/random';
 
+/** shared procedural noise textures keyed by texel dimension to avoid regenerating on level resets */
+const cachedNoiseTextures = new Map<number, DataTexture>();
+
+/**
+ * Returns a cached procedural noise texture for the given square dimension
+ * @param textureSize - Texture width and height in texels
+ */
+export function getCachedNoiseTexture(textureSize: number): DataTexture {
+  const existingTexture = cachedNoiseTextures.get(textureSize);
+  if (existingTexture) {
+    return existingTexture;
+  }
+
+  const generatedTexture = generateNoiseTexture(textureSize, seededRandom(777));
+  cachedNoiseTextures.set(textureSize, generatedTexture);
+  return generatedTexture;
+}
+
 /**
  * Generates a procedural noise texture for nebula rendering
  *
@@ -187,10 +205,10 @@ export function Nebulae({ data }: { data?: NebulaCatalogEntry[] } = {}) {
   const materialRefs = useRef<(ShaderMaterial | null)[]>([]);
   const currentOpacity = getNebulaOpacity(postProcessingEnabled);
 
-  const { nebulaeData, noiseTexture } = useMemo(() => {
+  const { nebulaeData } = useMemo(() => {
     const randomGenerator = seededRandom(resetCounter + 777);
     const textureSize = detailLevel === 'high' ? 1024 : 512;
-    const generatedNoiseTexture = generateNoiseTexture(textureSize, randomGenerator);
+    const sharedNoiseTexture = getCachedNoiseTexture(textureSize);
     const noiseSteps = detailLevel === 'high' ? 5 : 3;
     const initialOpacity = getNebulaOpacity(useGameStore.getState().settings.postProcessing);
 
@@ -200,8 +218,8 @@ export function Nebulae({ data }: { data?: NebulaCatalogEntry[] } = {}) {
         rotation: entry.rotation,
         size: entry.size,
         uniforms: {
-          tNoise: { value: generatedNoiseTexture },
-          tNoiseSize: { value: generatedNoiseTexture.image.width },
+          tNoise: { value: sharedNoiseTexture },
+          tNoiseSize: { value: sharedNoiseTexture.image.width },
           color: { value: entry.color },
           offset: { value: entry.noiseOffset },
           scale: { value: BACKGROUND_NEBULA_NOISE_SCALE },
@@ -212,7 +230,7 @@ export function Nebulae({ data }: { data?: NebulaCatalogEntry[] } = {}) {
         },
       }));
 
-      return { nebulaeData: catalogNebulae, noiseTexture: generatedNoiseTexture };
+      return { nebulaeData: catalogNebulae };
     }
 
     const generatedNebulae = [];
@@ -245,8 +263,8 @@ export function Nebulae({ data }: { data?: NebulaCatalogEntry[] } = {}) {
         rotation,
         size: BACKGROUND_NEBULA_PLANE_SIZE,
         uniforms: {
-          tNoise: { value: generatedNoiseTexture },
-          tNoiseSize: { value: generatedNoiseTexture.image.width },
+          tNoise: { value: sharedNoiseTexture },
+          tNoiseSize: { value: sharedNoiseTexture.image.width },
           color: { value: nebulaColor },
           offset: { value: noiseOffset },
           scale: { value: BACKGROUND_NEBULA_NOISE_SCALE },
@@ -258,22 +276,35 @@ export function Nebulae({ data }: { data?: NebulaCatalogEntry[] } = {}) {
       });
     }
 
-    return { nebulaeData: generatedNebulae, noiseTexture: generatedNoiseTexture };
+    return { nebulaeData: generatedNebulae };
   }, [data, resetCounter, nebulaPalette, detailLevel]);
 
-  // dispose previous procedural DataTexture whenever regenerated or unmounted
-  useEffect(() => {
-    return () => {
-      noiseTexture.dispose();
-    };
-  }, [noiseTexture]);
-
-  // sync opacity uniform in place when post-processing is toggled live
+  // sync uniforms in place when level resets or post-processing toggles to avoid shader recompilation
   useEffect(() => {
     materialRefs.current.length = nebulaeData.length;
-    for (const materialInstance of materialRefs.current) {
-      if (materialInstance?.uniforms?.opacity) {
+    for (let nebulaIndex = 0; nebulaIndex < nebulaeData.length; nebulaIndex++) {
+      const materialInstance = materialRefs.current[nebulaIndex];
+      const targetUniforms = nebulaeData[nebulaIndex].uniforms;
+      if (!materialInstance?.uniforms) {
+        continue;
+      }
+      if (materialInstance.uniforms.opacity) {
         materialInstance.uniforms.opacity.value = currentOpacity;
+      }
+      if (materialInstance.uniforms.color?.value?.copy) {
+        materialInstance.uniforms.color.value.copy(targetUniforms.color.value);
+      }
+      if (materialInstance.uniforms.offset?.value?.copy) {
+        materialInstance.uniforms.offset.value.copy(targetUniforms.offset.value);
+      }
+      if (materialInstance.uniforms.tNoise) {
+        materialInstance.uniforms.tNoise.value = targetUniforms.tNoise.value;
+      }
+      if (materialInstance.uniforms.tNoiseSize) {
+        materialInstance.uniforms.tNoiseSize.value = targetUniforms.tNoiseSize.value;
+      }
+      if (materialInstance.uniforms.steps) {
+        materialInstance.uniforms.steps.value = targetUniforms.steps.value;
       }
     }
   }, [currentOpacity, nebulaeData]);
@@ -282,7 +313,7 @@ export function Nebulae({ data }: { data?: NebulaCatalogEntry[] } = {}) {
     <group layers={1}>
       {nebulaeData.map((nebulaEntry, nebulaIndex) => (
         <mesh
-          key={`${nebulaIndex}-${nebulaEntry.position.x}-${nebulaEntry.position.y}`}
+          key={`nebula-${nebulaIndex}-${detailLevel}`}
           position={nebulaEntry.position}
           rotation={nebulaEntry.rotation}
           layers={1}

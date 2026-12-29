@@ -15,6 +15,7 @@ import { CAMERA_FAR, CAMERA_FOV, CAMERA_INITIAL_POS, CAMERA_NEAR } from './camer
 import { Background } from './components/environment/background';
 import { Effects } from './components/environment/effects';
 import { DemoTrajectoryOverlay } from './components/indicators/demo-trajectory-overlay';
+import { DemoWatermark } from './components/indicators/demo-watermark';
 import { OrbitLines } from './components/indicators/orbit-lines';
 import { TargetLines } from './components/indicators/target-lines';
 import { FinishScreen } from './components/ui/finish-screen';
@@ -25,6 +26,7 @@ import { LevelLoadingScreen } from './components/ui/level-loading-screen';
 import { OffscreenTargetIndicator } from './components/ui/offscreen-target-indicator';
 import { StartScreen } from './components/ui/start-screen';
 import { AnnihilationDebris } from './entities/annihilation-debris';
+import { OrbitalDebris } from './entities/orbital-debris';
 import { Portal } from './entities/portal';
 import { SolarSystem, type SystemRefData } from './entities/solar-system';
 import { Spaceship } from './entities/spaceship';
@@ -34,6 +36,9 @@ const AudioEngine = React.lazy(() => import('./components/audio/audio-engine'));
 const Soundboard = React.lazy(() =>
   import('./components/ui/soundboard').then((module) => ({ default: module.Soundboard })),
 );
+const VfxBoard = React.lazy(() =>
+  import('./components/ui/vfx-board').then((module) => ({ default: module.VfxBoard })),
+);
 
 import {
   type OffscreenTargetIndicatorState,
@@ -41,7 +46,11 @@ import {
   useCameraEffects,
 } from './hooks/use-camera-effects';
 import { useDebugTrigger } from './hooks/use-debug-trigger';
-import { useFrameRateLimiter } from './hooks/use-frame-rate-limiter';
+import {
+  isIdleOverlayScreen,
+  resolveEffectiveFrameRateLimit,
+  useFrameRateLimiter,
+} from './hooks/use-frame-rate-limiter';
 import { useGameInputs } from './hooks/use-game-inputs';
 import { usePerformanceMonitor } from './hooks/use-performance-monitor';
 import { type RenderStatsSnapshot, useRenderStats } from './hooks/use-render-stats';
@@ -58,7 +67,9 @@ import './app.css';
 
 function GraphicsUpdater() {
   const scene = useThree((s) => s.scene);
-  const settings = useGameStore((s) => s.settings);
+  const shadows = useGameStore((s) => s.settings.shadows);
+  const shaders = useGameStore((s) => s.settings.shaders);
+  const detailLevel = useGameStore((s) => s.settings.detailLevel);
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally recompile materials when graphics settings change
   useEffect(() => {
     scene.traverse((obj) => {
@@ -73,7 +84,7 @@ function GraphicsUpdater() {
         }
       }
     });
-  }, [settings.shadows, settings.shaders, settings.detailLevel, scene]);
+  }, [shadows, shaders, detailLevel, scene]);
   return null;
 }
 
@@ -188,12 +199,12 @@ export function GameLoop({
 }
 
 /**
- * Main App component
+ * Main gameplay application component
  *
- * high-level root component responsible for level generation, resource initialization,
- * and the main Three.js canvas setup.
+ * Mounted only when not viewing `#soundboard` or `#vfxboard` so gameplay hooks and
+ * `initLevel()` never interfere with the audit boards.
  */
-export default function App() {
+function GameApp() {
   const level = useGameStore((s) => s.level);
   const initLevel = useGameStore((s) => s.initLevel);
   const setTotalPlanets = useGameStore((s) => s.setTotalPlanets);
@@ -201,8 +212,10 @@ export default function App() {
   const shadowsEnabled = useGameStore((s) => s.settings.shadows);
   const resolutionScale = useGameStore((s) => s.settings.resolutionScale);
   const frameRateLimit = useGameStore((s) => s.settings.frameRateLimit);
+  const isIdleOverlay = useGameStore(isIdleOverlayScreen);
+  const effectiveFrameRateLimit = resolveEffectiveFrameRateLimit(frameRateLimit, isIdleOverlay);
   const antialiasing = useGameStore((s) => s.settings.antialiasing);
-  const settings = useGameStore((s) => s.settings);
+  const audioEnabled = useGameStore((s) => s.settings.sfxEnabled || s.settings.musicEnabled);
   const gameStarted = useGameStore((s) => s.gameStarted);
   const spaceshipRef = useRef<Mesh | null>(null);
   const offscreenTargetRef = useRef<OffscreenTargetIndicatorState>({
@@ -258,21 +271,6 @@ export default function App() {
 
   const { shipParams } = systemData;
 
-  const [hash, setHash] = React.useState(window.location.hash);
-  React.useEffect(() => {
-    const handleHashChange = () => setHash(window.location.hash);
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
-
-  if (hash === '#soundboard') {
-    return (
-      <React.Suspense fallback={null}>
-        <Soundboard />
-      </React.Suspense>
-    );
-  }
-
   return (
     <div ref={containerRef} className="app-container">
       <Hud
@@ -288,7 +286,7 @@ export default function App() {
       <GameOverScreen />
 
       <Canvas
-        frameloop={frameRateLimit === 'native' ? 'always' : 'demand'}
+        frameloop={effectiveFrameRateLimit === 'native' ? 'always' : 'demand'}
         shadows={
           shadowsEnabled === 'advanced'
             ? { type: THREE.PCFShadowMap }
@@ -322,6 +320,7 @@ export default function App() {
         }}
       >
         <Background />
+        <DemoWatermark />
         <Effects />
 
         <GraphicsUpdater />
@@ -334,28 +333,23 @@ export default function App() {
           spaceshipScreenPositionRef={spaceshipScreenPositionRef}
         />
 
-        {(settings.sfxEnabled || settings.musicEnabled) && gameStarted && (
+        {audioEnabled && gameStarted && (
           <React.Suspense fallback={null}>
             <AudioEngine systemRef={systemRef} spaceshipRef={spaceshipRef} />
           </React.Suspense>
         )}
 
         <group>
-          <Sun />
+          <Sun systemRef={systemRef} />
           <SolarSystem systemRef={systemRef} systemData={systemData} />
           <AnnihilationDebris systemRef={systemRef} />
-          <Portal
-            key={`start-${resetCounter}`}
-            type="start"
-            initialPosition={shipParams.pos}
-            systemRef={systemRef}
-          />
-          <Portal key={`end-${resetCounter}`} type="end" systemRef={systemRef} />
+          <OrbitalDebris systemRef={systemRef} />
+          <Portal type="start" initialPosition={shipParams.pos} systemRef={systemRef} />
+          <Portal type="end" systemRef={systemRef} />
           <OrbitLines systemData={systemData} />
           <TargetLines systemData={systemData} />
           <DemoTrajectoryOverlay systemRef={systemRef} />
           <Spaceship
-            key={`${level}-${resetCounter}`}
             initialPosition={shipParams.pos}
             initialVelocity={shipParams.vel}
             initialOrbitDirection={shipParams.dir}
@@ -368,4 +362,37 @@ export default function App() {
       </Canvas>
     </div>
   );
+}
+
+/**
+ * Main App component
+ *
+ * Lightweight hash router keeping `#soundboard` and `#vfxboard` isolated from
+ * gameplay hooks, level initialization, and input listeners.
+ */
+export default function App() {
+  const [hash, setHash] = React.useState(window.location.hash);
+  React.useEffect(() => {
+    const handleHashChange = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  if (hash === '#soundboard') {
+    return (
+      <React.Suspense fallback={null}>
+        <Soundboard />
+      </React.Suspense>
+    );
+  }
+
+  if (hash === '#vfxboard') {
+    return (
+      <React.Suspense fallback={null}>
+        <VfxBoard />
+      </React.Suspense>
+    );
+  }
+
+  return <GameApp />;
 }

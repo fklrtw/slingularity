@@ -597,11 +597,12 @@ export function useDemoPlayer({
       orbitingPlanetIndex,
       totalPlanets,
       annihilatedPlanets,
-      sunRadius,
+      sunRadius: storeSunRadius,
       sunMass,
       sunGrowthRate,
       level,
     } = storeState;
+    const sunRadius = systemRef.current?.highFrequencyTelemetry?.sunRadius ?? storeSunRadius;
 
     // drop any unreleased plan whose source planet was annihilated externally (e.g. by a Comet), because
     // a pending hold or delayed release can never fire and would otherwise stay stale until the next capture

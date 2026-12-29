@@ -6,7 +6,9 @@ import { type Mesh, Vector3 } from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DIFFICULTY_PRESETS } from '../difficulty.config';
 import type { SystemRefData } from '../entities/solar-system';
+import { createOrbitalDebrisPool } from '../physics/orbital-debris-physics';
 import { type GameState, useGameStore } from '../store';
+import { TEXT_REASON_DEBRIS_CRASH } from '../text.config';
 import { useSpaceshipPhysics } from './use-spaceship-physics';
 
 // Mock @react-three/fiber
@@ -28,6 +30,8 @@ describe('useSpaceshipPhysics', () => {
   const mockTickTime = vi.fn();
   const mockSetVelocity = vi.fn();
   const mockSetDistToSun = vi.fn();
+  const mockUpdateSpaceshipTelemetry = vi.fn();
+  const mockSyncSimulationTelemetry = vi.fn();
   const mockStartDying = vi.fn();
   const mockAnnihilateSpaceship = vi.fn();
   const mockStartFinishing = vi.fn();
@@ -45,6 +49,8 @@ describe('useSpaceshipPhysics', () => {
     level: 1,
     setVelocity: mockSetVelocity,
     setDistToSun: mockSetDistToSun,
+    updateSpaceshipTelemetry: mockUpdateSpaceshipTelemetry,
+    syncSimulationTelemetry: mockSyncSimulationTelemetry,
     gameStarted: true,
     isDying: false,
     isSpaceshipAnnihilated: false,
@@ -154,8 +160,7 @@ describe('useSpaceshipPhysics', () => {
 
       frameCallback({} as unknown as FiberType.RootState, 0.1);
       expect(result.current.posRef.current.y).toBeGreaterThan(0);
-      expect(mockAddDistance).toHaveBeenCalled();
-      expect(mockTickTime).toHaveBeenCalled();
+      expect(mockUpdateSpaceshipTelemetry).toHaveBeenCalled();
     });
   });
 
@@ -716,6 +721,118 @@ describe('useSpaceshipPhysics', () => {
       unmount();
 
       expect(systemRef.current.stepSpaceshipPhysics).toBe(newerCallback);
+    });
+  });
+
+  describe('Mass-weighted crash momentum exchange', () => {
+    it('annihilates the hit Comet and updates both velocities on a fast grazing crash', () => {
+      const cometVelocity = new Vector3(0, -100, 0);
+      const cometSystemRef = {
+        current: {
+          planets: [
+            {
+              isSun: true,
+              position: new Vector3(0, 0, 0),
+              radius: 10,
+              crashRadius: 10,
+              velocity: new Vector3(0, 0, 0),
+              mass: 20000,
+              atmosphereRadius: 10,
+            },
+            {
+              id: 'c1',
+              position: new Vector3(100, 0, 0),
+              radius: 2.5,
+              crashRadius: 3.0,
+              velocity: cometVelocity,
+              mass: 440,
+              atmosphereRadius: 5,
+              isComet: true,
+              isPlanet: false,
+            },
+          ],
+          counter: 0,
+          portalPosition: new Vector3(500, 0, 0),
+          portalDist: 500,
+        },
+      } as unknown as RefObject<SystemRefData>;
+
+      const { result } = renderHook(() =>
+        useSpaceshipPhysics({
+          initialPosition: new Vector3(100, -2.5, 0),
+          initialVelocity: new Vector3(0, 600, 0),
+          initialOrbitDirection: 1,
+          systemRef: cometSystemRef,
+          spaceshipRef,
+          resetCounter: 0,
+        }),
+      );
+
+      frameCallback({} as unknown as FiberType.RootState, 0.2);
+      expect(mockStartDying).toHaveBeenCalled();
+      expect(mockDisablePlanet).toHaveBeenCalledWith(1);
+      // post-impact velocities match inelastic center-of-mass momentum exchange
+      expect(cometSystemRef.current.planets[1].velocity.y).toBeGreaterThan(-100);
+      expect(result.current.velRef.current.y).toBeLessThan(600);
+      expect(cometSystemRef.current.planets[1].impactDebrisSpeedScale).toBeDefined();
+      expect(cometSystemRef.current.spaceshipImpactDebrisSpeedScale).toBeDefined();
+      // Spaceship–Comet collisions must spawn persistent orbiting debris chunks
+      expect(cometSystemRef.current.orbitalDebris).toBeDefined();
+      expect(cometSystemRef.current.orbitalDebris?.activeCount).toBeGreaterThanOrEqual(3);
+    });
+
+    it('should annihilate the Spaceship and shatter the chunk on orbital debris collision', () => {
+      const mockEmitAnnihilationDebris = vi.fn();
+      const orbitalDebris = createOrbitalDebrisPool(4);
+      orbitalDebris.activeCount = 1;
+      orbitalDebris.positions[0] = 100;
+      orbitalDebris.positions[1] = 0;
+      orbitalDebris.previousPositions[0] = 100;
+      orbitalDebris.previousPositions[1] = 0;
+      orbitalDebris.velocities[0] = -80;
+      orbitalDebris.velocities[1] = 0;
+      orbitalDebris.masses[0] = 200;
+      orbitalDebris.radii[0] = 2.0;
+      orbitalDebris.colorHexes[0] = '#aabbcc';
+
+      const debrisSystemRef = {
+        current: {
+          planets: [
+            {
+              id: 'sun',
+              position: new Vector3(0, 0, 0),
+              isSun: true,
+              radius: 10,
+              crashRadius: 10,
+              velocity: new Vector3(0, 0, 0),
+              mass: 20000,
+              atmosphereRadius: 10,
+            },
+          ],
+          counter: 0,
+          portalPosition: new Vector3(500, 0, 0),
+          portalDist: 500,
+          orbitalDebris,
+          emitAnnihilationDebris: mockEmitAnnihilationDebris,
+        },
+      } as unknown as RefObject<SystemRefData>;
+
+      renderHook(() =>
+        useSpaceshipPhysics({
+          initialPosition: new Vector3(100, 0, 0),
+          initialVelocity: new Vector3(0, 200, 0),
+          initialOrbitDirection: 1,
+          systemRef: debrisSystemRef,
+          spaceshipRef,
+          resetCounter: 0,
+        }),
+      );
+
+      frameCallback({} as unknown as FiberType.RootState, 0.016);
+
+      expect(mockStartDying).toHaveBeenCalledWith(TEXT_REASON_DEBRIS_CRASH);
+      expect(mockEmitAnnihilationDebris).toHaveBeenCalledTimes(1);
+      expect(orbitalDebris.activeCount).toBe(0);
     });
   });
 });

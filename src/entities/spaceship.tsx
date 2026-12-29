@@ -1,9 +1,14 @@
-import { Cone, type MeshLineGeometry, Trail, useGLTF, useTexture } from '@react-three/drei';
+import { Cone, useGLTF, useTexture } from '@react-three/drei';
 import type React from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
+  AdditiveBlending,
   Color,
+  ConeGeometry,
+  DoubleSide,
+  type Group,
   type Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   type Object3D,
   RepeatWrapping,
@@ -21,16 +26,35 @@ import { PLANETS_PLANET_SHADER } from './planet.config';
 import { Shockwave } from './shockwave';
 import type { SystemRefData } from './solar-system';
 import {
+  getSpaceshipLightBudget,
+  SPACESHIP_BOOST_PLUME_COLOR,
+  SPACESHIP_BOOST_PLUME_CORE_COLOR,
+  SPACESHIP_BOOST_PLUME_INNER_SCALE,
+  SPACESHIP_BOOST_PLUME_LENGTH,
+  SPACESHIP_BOOST_PLUME_RADIUS,
   SPACESHIP_COCKPIT_LIGHT,
   SPACESHIP_EMISSIVE_INTENSITY,
+  SPACESHIP_LIGHT_SPHERE_SEGMENTS,
   SPACESHIP_NAV_LIGHTS,
   SPACESHIP_ROTATION,
   SPACESHIP_SCALE,
   SPACESHIP_THRUSTERS,
-  SPACESHIP_TRAIL_DECAY,
   SPACESHIP_TRAIL_LENGTH,
   SPACESHIP_TRAIL_WIDTH,
 } from './spaceship.config';
+import { SpaceshipBoostRings } from './spaceship-boost-rings';
+import { SpaceshipTrail } from './spaceship-trail';
+
+/** hoisted shared afterburner cone geometry anchored at nozzle y=0 and tapering along local -Y */
+const SHARED_BOOST_PLUME_GEOMETRY = new ConeGeometry(
+  SPACESHIP_BOOST_PLUME_RADIUS,
+  SPACESHIP_BOOST_PLUME_LENGTH,
+  12,
+  1,
+  true,
+);
+SHARED_BOOST_PLUME_GEOMETRY.rotateX(Math.PI);
+SHARED_BOOST_PLUME_GEOMETRY.translate(0, -SPACESHIP_BOOST_PLUME_LENGTH * 0.5, 0);
 
 /**
  * Spaceship vertex shader
@@ -176,6 +200,9 @@ function SpaceshipModel(props: {
   resetCounter: number;
   spaceshipRef: React.RefObject<Mesh | null>;
   spaceshipMeshRef: React.RefObject<Mesh | null>;
+  boostPlumesGroupRef: React.RefObject<Group | null>;
+  boostPlumeOuterMaterialRef: React.RefObject<MeshBasicMaterial | null>;
+  boostPlumeInnerMaterialRef: React.RefObject<MeshBasicMaterial | null>;
 }) {
   // resolve model and texture paths relative to Vite base URL for subpath hosting
   const modelUrl = `${import.meta.env.BASE_URL}models/low_poly_space_ship.glb`;
@@ -193,6 +220,43 @@ function SpaceshipModel(props: {
   const spaceshipDetail = useGameStore((s) => s.settings.spaceshipDetail);
   const shaderQuality = useGameStore((s) => s.settings.shaders);
   const { themePrimary } = useThemeColors();
+  const lightBudget = getSpaceshipLightBudget(spaceshipDetail);
+
+  // create additive materials for the outer cyan and inner white-hot afterburner plumes
+  const boostPlumeMaterials = useMemo(() => {
+    const outerMaterial = new MeshBasicMaterial({
+      color: SPACESHIP_BOOST_PLUME_COLOR,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      toneMapped: false,
+    });
+    const innerMaterial = new MeshBasicMaterial({
+      color: SPACESHIP_BOOST_PLUME_CORE_COLOR,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      toneMapped: false,
+    });
+    return { outerMaterial, innerMaterial };
+  }, []);
+
+  // expose plume materials via refs outside render and dispose them on unmount
+  const { boostPlumeOuterMaterialRef, boostPlumeInnerMaterialRef } = props;
+  useEffect(() => {
+    boostPlumeOuterMaterialRef.current = boostPlumeMaterials.outerMaterial;
+    boostPlumeInnerMaterialRef.current = boostPlumeMaterials.innerMaterial;
+    return () => {
+      boostPlumeOuterMaterialRef.current = null;
+      boostPlumeInnerMaterialRef.current = null;
+      boostPlumeMaterials.outerMaterial.dispose();
+      boostPlumeMaterials.innerMaterial.dispose();
+    };
+  }, [boostPlumeMaterials, boostPlumeOuterMaterialRef, boostPlumeInnerMaterialRef]);
 
   const model = useMemo(() => {
     const clone = scene.clone();
@@ -236,47 +300,69 @@ function SpaceshipModel(props: {
 
   const renderThrusters = () => {
     const thrusterColor = new Color(SPACESHIP_THRUSTERS.color || '#00ffff');
-    return Array.from({ length: SPACESHIP_THRUSTERS.count }).map((_, i) => {
-      const offset = (i - (SPACESHIP_THRUSTERS.count - 1) / 2) * SPACESHIP_THRUSTERS.spacing;
-      return (
-        <group
-          key={i}
+    return (
+      <>
+        {/* keep thruster pointLight mounted on every tier; intensity=0 avoids WebGLLights shader recompile */}
+        <pointLight
           position={[
-            SPACESHIP_THRUSTERS.position.x + offset,
+            SPACESHIP_THRUSTERS.position.x,
             SPACESHIP_THRUSTERS.position.y,
             SPACESHIP_THRUSTERS.position.z,
           ]}
-        >
-          <pointLight
-            intensity={SPACESHIP_THRUSTERS.intensity}
-            distance={SPACESHIP_THRUSTERS.distance}
-            color={thrusterColor}
-          />
-          {/* Outer cyan glow */}
-          <mesh>
-            <sphereGeometry args={[SPACESHIP_THRUSTERS.coreRadius, 16, 16]} />
-            <meshStandardMaterial
-              color={thrusterColor}
-              emissive={thrusterColor}
-              emissiveIntensity={SPACESHIP_THRUSTERS.coreEmissiveIntensity}
-              toneMapped={false}
-              transparent
-              opacity={0.8}
-            />
-          </mesh>
-          {/* Inner white-ish center */}
-          <mesh scale={[0.4, 0.4, 0.4]}>
-            <sphereGeometry args={[SPACESHIP_THRUSTERS.coreRadius, 16, 16]} />
-            <meshStandardMaterial
-              color="#ffffff"
-              emissive="#ffffff"
-              emissiveIntensity={SPACESHIP_THRUSTERS.coreEmissiveIntensity * 2.0}
-              toneMapped={false}
-            />
-          </mesh>
-        </group>
-      );
-    });
+          intensity={SPACESHIP_THRUSTERS.intensity * lightBudget.thrusterLightIntensityMultiplier}
+          distance={SPACESHIP_THRUSTERS.distance}
+          color={thrusterColor}
+        />
+        {Array.from({ length: SPACESHIP_THRUSTERS.count }).map((_, i) => {
+          const offset = (i - (SPACESHIP_THRUSTERS.count - 1) / 2) * SPACESHIP_THRUSTERS.spacing;
+          return (
+            <group
+              key={i}
+              position={[
+                SPACESHIP_THRUSTERS.position.x + offset,
+                SPACESHIP_THRUSTERS.position.y,
+                SPACESHIP_THRUSTERS.position.z,
+              ]}
+            >
+              {/* Outer cyan glow */}
+              <mesh>
+                <sphereGeometry
+                  args={[
+                    SPACESHIP_THRUSTERS.coreRadius,
+                    SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+                    SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+                  ]}
+                />
+                <meshStandardMaterial
+                  color={thrusterColor}
+                  emissive={thrusterColor}
+                  emissiveIntensity={SPACESHIP_THRUSTERS.coreEmissiveIntensity}
+                  toneMapped={false}
+                  transparent
+                  opacity={0.8}
+                />
+              </mesh>
+              {/* Inner white-ish center */}
+              <mesh scale={[0.4, 0.4, 0.4]}>
+                <sphereGeometry
+                  args={[
+                    SPACESHIP_THRUSTERS.coreRadius,
+                    SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+                    SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+                  ]}
+                />
+                <meshStandardMaterial
+                  color="#ffffff"
+                  emissive="#ffffff"
+                  emissiveIntensity={SPACESHIP_THRUSTERS.coreEmissiveIntensity * 2.0}
+                  toneMapped={false}
+                />
+              </mesh>
+            </group>
+          );
+        })}
+      </>
+    );
   };
 
   const groupRef = (el: Object3D | null) => {
@@ -287,6 +373,63 @@ function SpaceshipModel(props: {
     if (spaceshipMeshRef && el) {
       spaceshipMeshRef.current = el as Mesh;
     }
+  };
+
+  const renderBoostPlumes = () => {
+    return (
+      <group
+        ref={props.boostPlumesGroupRef}
+        visible={false}
+        position={[
+          SPACESHIP_THRUSTERS.position.x,
+          SPACESHIP_THRUSTERS.position.y,
+          SPACESHIP_THRUSTERS.position.z,
+        ]}
+        name="spaceship-boost-plumes"
+      >
+        {Array.from({ length: SPACESHIP_THRUSTERS.count }).map((_, thrusterIndex) => {
+          const offset =
+            (thrusterIndex - (SPACESHIP_THRUSTERS.count - 1) / 2) * SPACESHIP_THRUSTERS.spacing;
+          return (
+            <group key={thrusterIndex} position={[offset, 0, 0]}>
+              <mesh
+                geometry={SHARED_BOOST_PLUME_GEOMETRY}
+                material={boostPlumeMaterials.outerMaterial}
+                castShadow={false}
+                receiveShadow={false}
+              />
+              <mesh
+                geometry={SHARED_BOOST_PLUME_GEOMETRY}
+                material={boostPlumeMaterials.innerMaterial}
+                scale={[
+                  SPACESHIP_BOOST_PLUME_INNER_SCALE,
+                  SPACESHIP_BOOST_PLUME_INNER_SCALE,
+                  SPACESHIP_BOOST_PLUME_INNER_SCALE,
+                ]}
+                castShadow={false}
+                receiveShadow={false}
+              />
+            </group>
+          );
+        })}
+      </group>
+    );
+  };
+
+  const renderCockpitLight = () => {
+    // keep cockpit pointLight mounted on every tier; intensity=0 avoids WebGLLights shader recompile
+    return (
+      <pointLight
+        position={[
+          SPACESHIP_COCKPIT_LIGHT.position.x,
+          SPACESHIP_COCKPIT_LIGHT.position.y,
+          SPACESHIP_COCKPIT_LIGHT.position.z,
+        ]}
+        intensity={SPACESHIP_COCKPIT_LIGHT.intensity * lightBudget.cockpitLightIntensityMultiplier}
+        distance={SPACESHIP_COCKPIT_LIGHT.distance}
+        color={SPACESHIP_COCKPIT_LIGHT.color}
+      />
+    );
   };
 
   if (spaceshipDetail === 'low') {
@@ -306,6 +449,8 @@ function SpaceshipModel(props: {
           />
         </Cone>
         {renderThrusters()}
+        {renderBoostPlumes()}
+        {renderCockpitLight()}
       </group>
     );
   }
@@ -324,8 +469,9 @@ function SpaceshipModel(props: {
         scale={SPACESHIP_SCALE}
       />
       {renderThrusters()}
+      {renderBoostPlumes()}
 
-      {/* Navigation lights (Yellow) */}
+      {/* Navigation lights (emissive meshes only unless enabled in config) */}
       <group
         position={[
           -SPACESHIP_NAV_LIGHTS.position.x,
@@ -333,13 +479,21 @@ function SpaceshipModel(props: {
           SPACESHIP_NAV_LIGHTS.position.z,
         ]}
       >
-        <pointLight
-          intensity={SPACESHIP_NAV_LIGHTS.intensity}
-          distance={SPACESHIP_NAV_LIGHTS.distance}
-          color={SPACESHIP_NAV_LIGHTS.portColor}
-        />
+        {lightBudget.navLights && (
+          <pointLight
+            intensity={SPACESHIP_NAV_LIGHTS.intensity}
+            distance={SPACESHIP_NAV_LIGHTS.distance}
+            color={SPACESHIP_NAV_LIGHTS.portColor}
+          />
+        )}
         <mesh>
-          <sphereGeometry args={[SPACESHIP_NAV_LIGHTS.size, 32, 32]} />
+          <sphereGeometry
+            args={[
+              SPACESHIP_NAV_LIGHTS.size,
+              SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+              SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+            ]}
+          />
           <meshStandardMaterial
             color={SPACESHIP_NAV_LIGHTS.portColor}
             emissive={SPACESHIP_NAV_LIGHTS.portColor}
@@ -356,13 +510,21 @@ function SpaceshipModel(props: {
           SPACESHIP_NAV_LIGHTS.position.z,
         ]}
       >
-        <pointLight
-          intensity={SPACESHIP_NAV_LIGHTS.intensity}
-          distance={SPACESHIP_NAV_LIGHTS.distance}
-          color={SPACESHIP_NAV_LIGHTS.starboardColor}
-        />
+        {lightBudget.navLights && (
+          <pointLight
+            intensity={SPACESHIP_NAV_LIGHTS.intensity}
+            distance={SPACESHIP_NAV_LIGHTS.distance}
+            color={SPACESHIP_NAV_LIGHTS.starboardColor}
+          />
+        )}
         <mesh>
-          <sphereGeometry args={[SPACESHIP_NAV_LIGHTS.size, 32, 32]} />
+          <sphereGeometry
+            args={[
+              SPACESHIP_NAV_LIGHTS.size,
+              SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+              SPACESHIP_LIGHT_SPHERE_SEGMENTS,
+            ]}
+          />
           <meshStandardMaterial
             color={SPACESHIP_NAV_LIGHTS.starboardColor}
             emissive={SPACESHIP_NAV_LIGHTS.starboardColor}
@@ -373,28 +535,34 @@ function SpaceshipModel(props: {
       </group>
 
       {/* Cockpit internal glow */}
-      <pointLight
-        position={[
-          SPACESHIP_COCKPIT_LIGHT.position.x,
-          SPACESHIP_COCKPIT_LIGHT.position.y,
-          SPACESHIP_COCKPIT_LIGHT.position.z,
-        ]}
-        intensity={SPACESHIP_COCKPIT_LIGHT.intensity}
-        distance={SPACESHIP_COCKPIT_LIGHT.distance}
-        color={SPACESHIP_COCKPIT_LIGHT.color}
-      />
+      {renderCockpitLight()}
     </group>
   );
 }
 
 export function Spaceship(props: SpaceshipProps) {
-  const { shockwaveRef, spaceshipMeshRef, laserPoints, trailRef } = useSpaceshipSimulation(props);
+  const {
+    shockwaveRef,
+    spaceshipMeshRef,
+    laserPoints,
+    boostIntensityRef,
+    boostEventCounterRef,
+    boostPlumesGroupRef,
+    boostPlumeOuterMaterialRef,
+    boostPlumeInnerMaterialRef,
+  } = useSpaceshipSimulation(props);
 
   const { initialPosition, spaceshipRef, resetCounter } = props;
   const { themePrimary } = useThemeColors();
   const debugEnabled = useGameStore((s) => s.isDebug);
   const shaderQuality = useGameStore((s) => s.settings.shaders);
-  const detailLevel = useGameStore((s) => s.settings.detailLevel);
+
+  // keep userData.resetCounter current across level resets without remounting the Spaceship mesh
+  useEffect(() => {
+    if (spaceshipRef.current?.userData) {
+      spaceshipRef.current.userData.resetCounter = resetCounter;
+    }
+  }, [resetCounter, spaceshipRef]);
 
   return (
     <group position={[0, 0, 0]}>
@@ -403,24 +571,31 @@ export function Spaceship(props: SpaceshipProps) {
         resetCounter={resetCounter}
         spaceshipRef={spaceshipRef}
         spaceshipMeshRef={spaceshipMeshRef}
+        boostPlumesGroupRef={boostPlumesGroupRef}
+        boostPlumeOuterMaterialRef={boostPlumeOuterMaterialRef}
+        boostPlumeInnerMaterialRef={boostPlumeInnerMaterialRef}
       />
 
       {(debugEnabled || shaderQuality === 'advanced') && (
-        <Trail
-          key={`${detailLevel}-${shaderQuality}`}
-          ref={trailRef as unknown as React.LegacyRef<MeshLineGeometry>}
-          target={spaceshipRef as React.RefObject<Object3D>}
+        <SpaceshipTrail
+          targetRef={spaceshipRef}
           width={SPACESHIP_TRAIL_WIDTH}
           length={SPACESHIP_TRAIL_LENGTH}
           color={themePrimary}
-          decay={SPACESHIP_TRAIL_DECAY}
-          attenuation={(t) => t * t}
+          resetCounter={resetCounter}
+          boostIntensityRef={boostIntensityRef}
         />
       )}
 
+      <SpaceshipBoostRings
+        spaceshipRef={spaceshipRef}
+        boostEventCounterRef={boostEventCounterRef}
+        resetCounter={resetCounter}
+      />
+
       <Shockwave ref={shockwaveRef} />
 
-      {laserPoints && <AnnihilationBeam points={laserPoints} />}
+      <AnnihilationBeam points={laserPoints} />
     </group>
   );
 }

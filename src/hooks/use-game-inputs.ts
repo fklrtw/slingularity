@@ -4,6 +4,7 @@ import type { Mesh, Vector3 } from 'three';
 import { sfx } from '../audio/sfx-proxy';
 import type { CelestialBodyData } from '../entities/planet';
 import type { SystemRefData } from '../entities/solar-system';
+import { flushHighFrequencyTelemetry } from '../physics/telemetry-sync';
 import { useGameStore } from '../store';
 
 /**
@@ -209,11 +210,17 @@ export function useGameInputs(options: UseGameInputsOptions = {}) {
           orbitingPlanetIndex,
         );
         if (closestPlanetIndex !== null) {
+          if (systemRef.current) {
+            flushHighFrequencyTelemetry(systemRef.current, useGameStore.getState());
+          }
           annihilateNextPlanet(closestPlanetIndex);
         }
         return;
       }
 
+      if (systemRef?.current) {
+        flushHighFrequencyTelemetry(systemRef.current, useGameStore.getState());
+      }
       annihilateNextPlanet();
     };
 

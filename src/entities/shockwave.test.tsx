@@ -4,12 +4,17 @@ import type { Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   calculateAnnihilationConeParameters,
+  calculateCollisionPhase1Duration,
   calculatePlanetAnnihilationDeform,
+  calculateShockwaveExpansionDuration,
   Shockwave,
 } from './shockwave';
 import {
+  SHOCKWAVE_ANNIHILATION_PHASE1_DURATION,
+  SHOCKWAVE_COLLISION_PHASE1_MIN_DURATION,
   SHOCKWAVE_CONE_LENGTH_REFERENCE_SPEED,
   SHOCKWAVE_CONE_MAX_LENGTH_MULTIPLIER,
+  SHOCKWAVE_CONE_MIN_EXPANSION_DURATION,
   SHOCKWAVE_CONE_MIN_HALF_ANGLE,
   SHOCKWAVE_PLANET_MAX_FORWARD_DEFORM,
 } from './shockwave.config';
@@ -67,5 +72,33 @@ describe('calculatePlanetAnnihilationDeform', () => {
     expect(slowDeform).toBeGreaterThan(0);
     expect(fastDeform).toBeGreaterThan(slowDeform);
     expect(extremeDeform).toBeLessThanOrEqual(SHOCKWAVE_PLANET_MAX_FORWARD_DEFORM);
+  });
+});
+
+describe('calculateShockwaveExpansionDuration', () => {
+  it('returns base duration when stationary and shrinks monotonically with speed', () => {
+    const baseDuration = 0.35;
+    expect(calculateShockwaveExpansionDuration(20, 0, baseDuration)).toBe(baseDuration);
+
+    const slowDuration = calculateShockwaveExpansionDuration(20, 150, baseDuration);
+    const fastDuration = calculateShockwaveExpansionDuration(40, 800, baseDuration);
+    const extremeDuration = calculateShockwaveExpansionDuration(40, 100000, baseDuration);
+
+    expect(slowDuration).toBeLessThan(baseDuration);
+    expect(fastDuration).toBeLessThan(slowDuration);
+    expect(extremeDuration).toBe(SHOCKWAVE_CONE_MIN_EXPANSION_DURATION);
+  });
+});
+
+describe('calculateCollisionPhase1Duration', () => {
+  it('keeps full Phase 1 for non-collisions and shortens it for fast collisions', () => {
+    expect(calculateCollisionPhase1Duration(800, false)).toBe(
+      SHOCKWAVE_ANNIHILATION_PHASE1_DURATION,
+    );
+    expect(calculateCollisionPhase1Duration(0, true)).toBe(SHOCKWAVE_ANNIHILATION_PHASE1_DURATION);
+
+    const collisionDuration = calculateCollisionPhase1Duration(600, true);
+    expect(collisionDuration).toBeLessThan(SHOCKWAVE_ANNIHILATION_PHASE1_DURATION);
+    expect(collisionDuration).toBeGreaterThanOrEqual(SHOCKWAVE_COLLISION_PHASE1_MIN_DURATION);
   });
 });

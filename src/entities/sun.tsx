@@ -5,6 +5,7 @@ import { APP_SUN_POS } from '../app.config';
 import { useSunEffects } from '../hooks/use-sun-effects';
 import { useThemeColors } from '../hooks/use-theme-colors';
 import { useGameStore } from '../store';
+import type { SystemRefData } from './solar-system';
 import { SUN_GLOW_LAYERS, SUN_GLOW_SHADER, SUN_LIGHT, SUN_SHADER } from './sun.config';
 
 /**
@@ -141,11 +142,20 @@ export const glowFragmentShader = `
 `;
 
 /**
+ * Properties for the Sun component
+ */
+export interface SunProps {
+  /** optional shared solar system reference for per-frame interpolated sun radius and portal distance */
+  systemRef?: React.RefObject<SystemRefData>;
+}
+
+/**
  * Sun entity component
  *
  * Manages the central celestial body's visuals, including its expanding core and luminance rings (glow layers).
+ * @param props - component props including optional live simulation reference
  */
-export function Sun() {
+export function Sun({ systemRef }: SunProps = {}) {
   const lightRef = useRef<PointLight>(null);
   const coreRef = useRef<Mesh>(null);
   const glowRefs = useRef<(Mesh | null)[]>([]);
@@ -219,6 +229,7 @@ export function Sun() {
     coreRef,
     glowRefs,
     sunColorScale: themeColors.sunColorScale,
+    systemRef,
   });
 
   return (

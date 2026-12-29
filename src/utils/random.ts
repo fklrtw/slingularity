@@ -13,3 +13,19 @@ export function seededRandom(a: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/**
+ * Randomly permutes an array in place using the unbiased Fisher-Yates algorithm
+ * @param items - mutable array to shuffle in place
+ * @param random - random number generator returning values in [0, 1)
+ */
+export function shuffleInPlace<T>(items: T[], random: () => number): T[] {
+  for (let currentIndex = items.length - 1; currentIndex > 0; currentIndex--) {
+    const swapIndex = Math.floor(random() * (currentIndex + 1));
+    // swap current element with a uniformly chosen earlier (or equal) index
+    const temporaryItem = items[currentIndex];
+    items[currentIndex] = items[swapIndex];
+    items[swapIndex] = temporaryItem;
+  }
+  return items;
+}

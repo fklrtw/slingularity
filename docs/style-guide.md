@@ -146,9 +146,8 @@ Use for grouped rows, HUD instrument cells, stats boxes, and cards inside an out
 
 ## 4. Checklist for New UI Additions
 
-1. Create a dedicated adjacent `my-component.css` file using kebab-case (no inline `style` props in JSX except imperative `useFrame`/`requestAnimationFrame` mutations, and no CSS-in-JS).
-2. Use only semantic CSS variables from `src/theme.css` — zero hex codes or raw `rgba(...)` literals in component CSS.
-3. Match the delicate cockpit geometry: `1px` outer border + `18px` L-bracket corners + sharp `0px` outer radius + `4px`-radius recessed bays.
-4. Keep transitions fast (`--transition-fast`) and glows restrained (`--shadow-primary`, `--shadow-panel`).
-5. Respect safe-area insets and test layout on narrow viewports (`<= 480px` and `<= 720px`).
-6. If a new semantic token is genuinely needed, add it as an `rgba(...)` variable in `src/theme.css` and document it in this guide.
+1. Create an adjacent kebab-case `my-component.css`. No inline `style` props (except imperative `useFrame`/`requestAnimationFrame` mutations) and no CSS-in-JS.
+2. Follow the color rules in section 2 (semantic `var(--...)` tokens only, no literals in component CSS).
+3. Use the standard geometry: outer panel and bay patterns from section 3, fast transitions (`--transition-fast`), and restrained glows.
+4. Respect safe-area insets and test narrow viewports (`<= 480px`, `<= 720px`).
+5. If a new token is genuinely needed, add it as an `rgba(...)` variable in `src/theme.css` and document it in the token table above.

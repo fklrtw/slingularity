@@ -527,7 +527,8 @@ export function useOrbitLinesEffects({
   geometry,
 }: UseOrbitLinesEffectsProps) {
   const resetCounter = useGameStore((state) => state.resetCounter);
-  const frameCountRef = useRef(0);
+  // start at phase 1 so ~15 Hz orbit line updates stay staggered from culling and 30 Hz background drift
+  const frameCountRef = useRef(1);
   const lastAnnihilatedSetRef = useRef<Set<number> | null>(null);
   const lastOrbitVersionsRef = useRef<Int32Array | null>(null);
   const lastDormantFlagsRef = useRef<Int32Array | null>(null);
@@ -617,7 +618,7 @@ export function useOrbitLinesEffects({
           planet.isComet === true &&
           !isAnnihilated &&
           !planet.isDormant &&
-          ((!isPaused && storeState.gameStarted) || versionChanged);
+          (versionChanged || (!isPaused && storeState.gameStarted));
 
         if (shouldRefreshCometArc) {
           writeCometPredictedArcToBuffers(

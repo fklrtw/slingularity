@@ -23,6 +23,7 @@ import {
   SHOCKWAVE_ANNIHILATION_PHASE1_DURATION,
   SHOCKWAVE_ANNIHILATION_PHASE2_DURATION,
   SHOCKWAVE_ANNIHILATION_PHASE3_DURATION,
+  SHOCKWAVE_CONE_MIST_OPACITY,
 } from '../entities/shockwave.config';
 import type { SystemRefData } from '../entities/solar-system';
 import {
@@ -227,6 +228,36 @@ describe('useSolarSystemEffects (InstancedMesh pools)', () => {
     expect(setup.instanceBuffers.planetColors[0]).toBeCloseTo(1);
     expect(setup.instanceBuffers.planetColors[1]).toBeCloseTo(0);
     expect(setup.instanceBuffers.planetColors[2]).toBeCloseTo(0);
+  });
+
+  it('should reuse pre-parsed colors across steady-state frames without re-parsing color strings', () => {
+    const setup = createInstancedSetup(systemRef.current);
+    renderHook(() =>
+      useSolarSystemEffects({
+        systemRef,
+        ...setup,
+      }),
+    );
+
+    // first frame populates the render-side color cache
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    frameCallback({} as unknown as FiberType.RootState, 0.016);
+    const firstFramePlanetColors = Float32Array.from(setup.instanceBuffers.planetColors);
+    const firstFrameBandColors = Float32Array.from(setup.instanceBuffers.bandColors);
+
+    const setColorSpy = vi.spyOn(Color.prototype, 'set');
+    try {
+      vi.spyOn(performance, 'now').mockReturnValue(16);
+      frameCallback({} as unknown as FiberType.RootState, 0.016);
+      expect(setColorSpy).not.toHaveBeenCalled();
+    } finally {
+      setColorSpy.mockRestore();
+    }
+
+    expect(Array.from(setup.instanceBuffers.planetColors)).toEqual(
+      Array.from(firstFramePlanetColors),
+    );
+    expect(Array.from(setup.instanceBuffers.bandColors)).toEqual(Array.from(firstFrameBandColors));
   });
 
   it('should handle annihilation phase 2, phase 3, and completion using the annihilator pool', () => {
@@ -504,6 +535,7 @@ describe('useSolarSystemEffects (InstancedMesh pools)', () => {
       '#ff8844',
       '#ffeeaa',
       'phase1-spark',
+      1,
     );
     expect((annihilator.material as ShaderMaterial).uniforms.uSeed.value).not.toBe(0);
 
@@ -1180,5 +1212,117 @@ describe('isPlanetVisibleOnScreen', () => {
     localFrameCallback({} as unknown as FiberType.RootState, 0.016);
     expect(planetInstancedRef.current!.count).toBe(0);
     expect(ringInstancedRef.current!.count).toBe(0);
+  });
+
+  it('uses impactConeVelocity for Comet cone direction and caps mist opacity', () => {
+    const cometVelocity = new Vector3(10, 0, 0);
+    const impactConeVelocity = new Vector3(0, 700, 0);
+    const localSystemRef = {
+      current: {
+        planets: [
+          {
+            isSun: true,
+            position: new Vector3(0, 0, 0),
+            radius: 10,
+            atmosphereRadius: 10,
+            crashRadius: 10,
+            mass: 20000,
+            velocity: new Vector3(),
+          },
+          {
+            id: 'c1',
+            position: new Vector3(100, 0, 0),
+            radius: 3,
+            atmosphereRadius: 6,
+            crashRadius: 3.5,
+            mass: 440,
+            isComet: true,
+            isPlanet: false,
+            velocity: cometVelocity,
+            impactConeVelocity,
+            isCollisionAnnihilation: true,
+          },
+        ],
+        counter: 0,
+        portalDist: 500,
+        portalPosition: new Vector3(),
+      },
+    } as unknown as RefObject<SystemRefData>;
+
+    const instanceBuffers = buildSolarSystemInstanceBuffers(localSystemRef.current.planets);
+    const annihilator = {
+      position: new Vector3(),
+      scale: new Vector3(1, 1, 1),
+      rotation: { z: 0 },
+      visible: false,
+      material: new ShaderMaterial({
+        uniforms: {
+          uColor: { value: new Color('#ffffff') },
+          uProgress: { value: 0 },
+          uInnerProgress: { value: 0 },
+          uOpacity: { value: 1 },
+          uConeHalfAngle: { value: Math.PI },
+          uConeSoftness: { value: 0.14 },
+          uForwardDeform: { value: 0 },
+          uSeed: { value: 0 },
+        },
+      }),
+    } as unknown as Mesh;
+    const localBaseState = {
+      gameStarted: true,
+      level: 1,
+      sunRadius: 10,
+      resetCounter: 0,
+      settingsMenuOpen: false,
+      isDebug: false,
+      settings: { shaders: 'advanced', sfxVolume: 1.0, musicVolume: 1.0 },
+    } as unknown as GameState;
+    const annihilatedState = {
+      ...localBaseState,
+      annihilatedPlanets: new Set([1]),
+      annihilatedRings: new Set(),
+      orbitingPlanetIndex: null,
+      gameOver: false,
+      isSpaceshipAnnihilated: false,
+      levelFinished: false,
+      isDying: false,
+      isFinishing: false,
+    } as unknown as GameState;
+
+    vi.mocked(useGameStore).mockImplementation((selector: (state: GameState) => unknown) =>
+      selector(annihilatedState),
+    );
+    vi.mocked(useGameStore.getState).mockReturnValue(annihilatedState);
+
+    let localFrameCallback!: RenderCallback;
+    vi.mocked(useFrame).mockImplementation((callback: RenderCallback) => {
+      localFrameCallback = callback;
+      return null;
+    });
+
+    renderHook(() =>
+      useSolarSystemEffects({
+        systemRef: localSystemRef,
+        planetInstancedRef: { current: null },
+        cometInstancedRef: { current: null },
+        ringInstancedRef: { current: null },
+        bandInstancedRef: { current: null },
+        annihilatorPoolRefs: { current: [annihilator] },
+        instanceBuffers,
+      }),
+    );
+
+    const nowSpy = vi.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(5000);
+    localFrameCallback({} as unknown as FiberType.RootState, 0.016);
+    expect(annihilator.rotation.z).toBeCloseTo(Math.PI / 2, 5);
+
+    // Phase 2 starts well before the default 0.4 s non-collision Phase 1 duration
+    nowSpy.mockReturnValue(5220);
+    localFrameCallback({} as unknown as FiberType.RootState, 0.016);
+    expect(annihilator.visible).toBe(true);
+    expect((annihilator.material as ShaderMaterial).uniforms.uOpacity.value).toBeLessThanOrEqual(
+      SHOCKWAVE_CONE_MIST_OPACITY,
+    );
   });
 });

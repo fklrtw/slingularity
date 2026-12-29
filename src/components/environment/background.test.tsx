@@ -110,4 +110,25 @@ describe('Background', () => {
     expect(lowResult?.queryByTestId('milkyway')).toBeNull();
     expect(lowResult?.queryByTestId('nebulae')).toBeNull();
   });
+
+  it('hides individual layers when visibility props are false', async () => {
+    let result: RenderResult | undefined;
+    await act(async () => {
+      result = render(
+        <Background
+          showStars={false}
+          showConstellations={false}
+          showNebulae={false}
+          showMilkyWay={false}
+          showGalaxies={false}
+        />,
+      );
+    });
+
+    expect(result?.queryByTestId('galaxies')).toBeNull();
+    expect(result?.queryByTestId('milkyway')).toBeNull();
+    expect(result?.queryByTestId('nebulae')).toBeNull();
+    expect(result?.container.querySelector('points')).toBeNull();
+    expect(result?.container.querySelector('linesegments')).toBeNull();
+  });
 });

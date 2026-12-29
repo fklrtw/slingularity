@@ -6,6 +6,7 @@ import {
   HUD_COCKPIT_PROXIMITY_FADE_DISTANCE_PX,
   HUD_COCKPIT_PROXIMITY_MIN_OPACITY,
   HUD_DEBUG_UPDATE_INTERVAL_MS,
+  HUD_TELEMETRY_UPDATE_INTERVAL_MS,
   HUD_VELOCITY_ARC_LENGTH,
 } from '../components/ui/hud.config';
 import { type GameState, useGameStore } from '../store';
@@ -94,8 +95,8 @@ describe('useHudEffects', () => {
 
     expect(domRefs.scoreRef.current.textContent).toContain('100');
     expect(domRefs.distanceRef.current.textContent).toContain('500');
-    expect(domRefs.sunBarRef.current.style.width).toBe('10%');
-    expect(domRefs.spaceshipMarkerRef.current.style.left).toBe('50%');
+    expect(domRefs.sunBarRef.current.style.transform).toBe('scaleX(0.1)');
+    expect(domRefs.spaceshipMarkerRef.current.style.transform).toBe('translateX(50%)');
     expect(Number(domRefs.velocityArcRef.current.style.strokeDashoffset)).toBeCloseTo(
       HUD_VELOCITY_ARC_LENGTH * (1 - 0.005),
       2,
@@ -255,8 +256,8 @@ describe('useHudEffects', () => {
     animationFrameCallback(performance.now());
 
     // 50 / 200 = 25% and 100 / 200 = 50% (not scaled against lastPlanetDist 100)
-    expect(domRefs.sunBarRef.current.style.width).toBe('25%');
-    expect(domRefs.spaceshipMarkerRef.current.style.left).toBe('50%');
+    expect(domRefs.sunBarRef.current.style.transform).toBe('scaleX(0.25)');
+    expect(domRefs.spaceshipMarkerRef.current.style.transform).toBe('translateX(50%)');
     expect(domRefs.spaceshipMarkerRef.current.style.display).toBe('block');
   });
 
@@ -595,20 +596,78 @@ describe('useHudEffects', () => {
 
     // moving far away restores full opacity
     spaceshipScreenPositionRef.current.normalizedDeviceY = -0.5;
-    animationFrameCallback(performance.now() + 16);
+    animationFrameCallback(performance.now() + HUD_TELEMETRY_UPDATE_INTERVAL_MS);
     expect(cockpitBarElement.style.opacity).toBe('1');
 
     // entering the bar again and then hiding restores full opacity
     spaceshipScreenPositionRef.current.normalizedDeviceY = 1 - (56 / window.innerHeight) * 2;
-    animationFrameCallback(performance.now() + 32);
+    animationFrameCallback(performance.now() + HUD_TELEMETRY_UPDATE_INTERVAL_MS * 2);
     expect(Number(cockpitBarElement.style.opacity)).toBeCloseTo(
       HUD_COCKPIT_PROXIMITY_MIN_OPACITY,
       3,
     );
 
     spaceshipScreenPositionRef.current.visible = false;
-    animationFrameCallback(performance.now() + 48);
+    animationFrameCallback(performance.now() + HUD_TELEMETRY_UPDATE_INTERVAL_MS * 3);
     expect(cockpitBarElement.style.opacity).toBe('1');
+  });
+
+  it('should read getBoundingClientRect once across multiple HUD telemetry ticks and again after resize', () => {
+    const cockpitBarElement = document.createElement('section');
+    const getBoundingClientRectSpy = vi
+      .spyOn(cockpitBarElement, 'getBoundingClientRect')
+      .mockReturnValue({
+        left: 16,
+        right: window.innerWidth - 16,
+        top: 16,
+        bottom: 96,
+        width: window.innerWidth - 32,
+        height: 80,
+        x: 16,
+        y: 16,
+        toJSON: () => ({}),
+      });
+
+    const domRefs = {
+      scoreRef: { current: null },
+      distanceRef: { current: null },
+      sunBarRef: { current: null },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: null },
+      cockpitBarRef: { current: cockpitBarElement },
+    };
+
+    const scoreColorScale = vi.fn();
+    const sunColorScale = vi.fn();
+    const velocityColorScale = vi.fn().mockReturnValue({ hex: () => '#0099ff' });
+
+    renderHook(() =>
+      useHudEffects({
+        spaceshipScreenPositionRef: {
+          current: { visible: true, normalizedDeviceX: 0, normalizedDeviceY: 0 },
+        },
+        scoreColorScale,
+        sunColorScale,
+        velocityColorScale,
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    // initial measurement on mount only
+    expect(getBoundingClientRectSpy).toHaveBeenCalledTimes(1);
+
+    const startTime = performance.now();
+    animationFrameCallback(startTime);
+    animationFrameCallback(startTime + HUD_TELEMETRY_UPDATE_INTERVAL_MS);
+    animationFrameCallback(startTime + HUD_TELEMETRY_UPDATE_INTERVAL_MS * 2);
+    expect(getBoundingClientRectSpy).toHaveBeenCalledTimes(1);
+
+    // resize invalidates the cached rect and triggers one re-measure
+    window.dispatchEvent(new Event('resize'));
+    expect(getBoundingClientRectSpy).toHaveBeenCalledTimes(2);
   });
 
   describe('planet markers on the sun expansion gauge', () => {
@@ -695,14 +754,14 @@ describe('useHudEffects', () => {
 
       // first planet at 50 / 200 = 25%
       expect(markerElements[0]?.dataset.planetIndex).toBe('1');
-      expect(markerElements[0]?.style.left).toBe('25%');
-      expect(markerElements[0]?.style.background).toBe('rgb(51, 102, 255)');
+      expect(markerElements[0]?.style.transform).toBe('translateX(25%)');
+      expect(markerElements[0]?.style.getPropertyValue('--marker-color')).toBe('rgb(51, 102, 255)');
       expect(markerElements[0]?.classList.contains('hud-planet-marker--annihilated')).toBe(false);
 
       // second planet at 150 / 200 = 75%
       expect(markerElements[1]?.dataset.planetIndex).toBe('2');
-      expect(markerElements[1]?.style.left).toBe('75%');
-      expect(markerElements[1]?.style.background).toBe('rgb(255, 153, 51)');
+      expect(markerElements[1]?.style.transform).toBe('translateX(75%)');
+      expect(markerElements[1]?.style.getPropertyValue('--marker-color')).toBe('rgb(255, 153, 51)');
       expect(markerElements[1]?.classList.contains('hud-planet-marker--annihilated')).toBe(false);
     });
 
@@ -789,7 +848,7 @@ describe('useHudEffects', () => {
         annihilatedPlanets: new Set<number>([1, 2]),
       } as unknown as GameState);
 
-      animationFrameCallback(performance.now() + 16);
+      animationFrameCallback(performance.now() + HUD_TELEMETRY_UPDATE_INTERVAL_MS);
       expect(markerElements[0]?.classList.contains('hud-planet-marker--annihilated')).toBe(true);
       expect(markerElements[1]?.classList.contains('hud-planet-marker--annihilated')).toBe(true);
     });
@@ -867,12 +926,88 @@ describe('useHudEffects', () => {
         { id: 'p3', isPlanet: true, position: new Vector3(0, 160, 0), color: 'rgb(0, 255, 136)' },
       ];
 
-      animationFrameCallback(performance.now() + 16);
+      animationFrameCallback(performance.now() + HUD_TELEMETRY_UPDATE_INTERVAL_MS);
       const rebuiltMarkers =
         planetMarkersContainer.querySelectorAll<HTMLDivElement>('.hud-planet-marker');
       expect(rebuiltMarkers.length).toBe(3);
-      expect(rebuiltMarkers[0]?.style.background).toBe('rgb(255, 51, 102)');
-      expect(rebuiltMarkers[2]?.style.left).toBe('80%');
+      expect(rebuiltMarkers[0]?.style.getPropertyValue('--marker-color')).toBe('rgb(255, 51, 102)');
+      expect(rebuiltMarkers[2]?.style.transform).toBe('translateX(80%)');
     });
+  });
+
+  it('should skip redundant DOM style writes when HUD values are unchanged', () => {
+    const sunBarElement = document.createElement('div');
+    const transformSetterSpy = vi.spyOn(sunBarElement.style, 'transform', 'set');
+
+    const domRefs = {
+      scoreRef: { current: document.createElement('div') },
+      distanceRef: { current: document.createElement('div') },
+      sunBarRef: { current: sunBarElement },
+      spaceshipMarkerRef: { current: document.createElement('div') },
+      velocityArcRef: { current: document.createElementNS('http://www.w3.org/2000/svg', 'path') },
+      velocityTextRef: { current: document.createElement('div') },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: null },
+    };
+
+    renderHook(() =>
+      useHudEffects({
+        scoreColorScale: vi.fn().mockReturnValue({ hex: () => '#00ffff' }),
+        sunColorScale: vi.fn().mockReturnValue({ hex: () => '#ffaa00' }),
+        velocityColorScale: vi.fn().mockReturnValue({ hex: () => '#0099ff' }),
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    animationFrameCallback(1000);
+    animationFrameCallback(1016);
+    animationFrameCallback(1032);
+
+    expect(transformSetterSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should cache viewport dimensions instead of reading window.innerWidth inside the raf loop', () => {
+    const innerWidthGetter = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1200);
+    const cockpitBarElement = document.createElement('div');
+    vi.spyOn(cockpitBarElement, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 1200,
+      top: 0,
+      bottom: 80,
+      width: 1200,
+      height: 80,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const domRefs = {
+      scoreRef: { current: null },
+      distanceRef: { current: null },
+      sunBarRef: { current: null },
+      spaceshipMarkerRef: { current: null },
+      velocityArcRef: { current: null },
+      velocityTextRef: { current: null },
+      framesPerSecondRef: { current: null },
+      debugRef: { current: null },
+      cockpitBarRef: { current: cockpitBarElement },
+    };
+
+    renderHook(() =>
+      useHudEffects({
+        scoreColorScale: vi.fn(),
+        sunColorScale: vi.fn(),
+        velocityColorScale: vi.fn().mockReturnValue({ hex: () => '#0099ff' }),
+        domRefs,
+      } as unknown as Parameters<typeof useHudEffects>[0]),
+    );
+
+    const callsAfterMount = innerWidthGetter.mock.calls.length;
+    animationFrameCallback(1000);
+    animationFrameCallback(1016);
+    animationFrameCallback(1032);
+
+    expect(innerWidthGetter.mock.calls.length).toBe(callsAfterMount);
+    innerWidthGetter.mockRestore();
   });
 });

@@ -68,6 +68,78 @@ export const SPACESHIP_COCKPIT_LIGHT = {
   position: { x: 0, y: 0.8, z: 0.8 },
 };
 /**
+ * Shared sphere segment count for small emissive Spaceship light spheres (thruster cores and nav lights)
+ * Unit: segments per axis. Constraints: must be a positive integer.
+ */
+export const SPACESHIP_LIGHT_SPHERE_SEGMENTS = 8;
+/**
+ * Intensity multiplier applied to the single shared thruster centroid pointLight per detail tier
+ * Disabled tiers use intensity 0 (never unmounted or visible=false) so Three.js WebGLLights keeps
+ * NUM_POINT_LIGHTS constant and avoids mid-game shader recompilation on tier switches.
+ */
+export const SPACESHIP_THRUSTER_LIGHT_INTENSITY_MULTIPLIER_BY_DETAIL: Record<
+  'low' | 'high',
+  number
+> = {
+  low: 0,
+  high: 1,
+};
+/**
+ * Intensity multiplier applied to the internal cockpit pointLight per detail tier
+ * Disabled tiers use intensity 0 (never unmounted or visible=false) so Three.js WebGLLights keeps
+ * NUM_POINT_LIGHTS constant and avoids mid-game shader recompilation on tier switches.
+ */
+export const SPACESHIP_COCKPIT_LIGHT_INTENSITY_MULTIPLIER_BY_DETAIL: Record<
+  'low' | 'high',
+  number
+> = {
+  low: 0,
+  high: 1,
+};
+/**
+ * Whether wing navigation lights emit dynamic pointLights (emissive meshes always remain visible)
+ */
+export const SPACESHIP_NAV_LIGHTS_POINT_LIGHT_ENABLED = false;
+
+/**
+ * Dynamic light budget derived for a given Spaceship detail tier
+ */
+export interface SpaceshipLightBudget {
+  /** intensity multiplier applied to the always-mounted thruster centroid pointLight */
+  thrusterLightIntensityMultiplier: number;
+  /** whether wing navigation pointLights are mounted */
+  navLights: boolean;
+  /** intensity multiplier applied to the always-mounted internal cockpit pointLight */
+  cockpitLightIntensityMultiplier: number;
+  /** total dynamic pointLights mounted by the Spaceship (constant across every tier) */
+  totalDynamicLights: number;
+}
+
+/**
+ * Returns the constant dynamic light budget for the given Spaceship detail tier
+ *
+ * Keeps mounted pointLight counts identical across every detail tier, flight state, and
+ * level reset because Three.js skips lights with `visible === false` in `projectObject`
+ * and hashes `pointLength` into `NUM_POINT_LIGHTS` in `WebGLLights.setup`. Using
+ * intensity `0` on low detail avoids mid-game shader recompilation.
+ * @param spaceshipDetail - active Spaceship geometric detail tier
+ */
+export function getSpaceshipLightBudget(spaceshipDetail: 'low' | 'high'): SpaceshipLightBudget {
+  const thrusterLightIntensityMultiplier =
+    SPACESHIP_THRUSTER_LIGHT_INTENSITY_MULTIPLIER_BY_DETAIL[spaceshipDetail];
+  const navLights = SPACESHIP_NAV_LIGHTS_POINT_LIGHT_ENABLED;
+  const cockpitLightIntensityMultiplier =
+    SPACESHIP_COCKPIT_LIGHT_INTENSITY_MULTIPLIER_BY_DETAIL[spaceshipDetail];
+  // thruster centroid and cockpit pointLights stay mounted on every tier
+  const totalDynamicLights = 1 + (navLights ? 2 : 0) + 1;
+  return {
+    thrusterLightIntensityMultiplier,
+    navLights,
+    cockpitLightIntensityMultiplier,
+    totalDynamicLights,
+  };
+}
+/**
  * Frame-rate-independent exponential smoothing rate for free-flight Spaceship orientation
  * Unit: 1/second. Constraints: must be positive.
  */
@@ -174,15 +246,92 @@ export const SPACESHIP_ORBIT_ROTATION_SMOOTHING = 1.0;
  */
 export const SPACESHIP_BOOST_EFFECT_DURATION = 0.8;
 /**
- * Peak scale multiplier for the boost effect
- * Unit: multiplier. Constraints: must be greater than 1.
- */
-export const SPACESHIP_BOOST_SCALE_MULT = 3.0;
-/**
  * Peak emissive intensity for the boost effect
  * Unit: intensity. Constraints: must be positive.
  */
 export const SPACESHIP_BOOST_EMISSIVE_MULT = 40.0;
+/**
+ * Peak length of each twin afterburner plasma plume along local -Y
+ * Unit: game units. Constraints: must be positive.
+ */
+export const SPACESHIP_BOOST_PLUME_LENGTH = 10.5;
+/**
+ * Base radius of the outer cyan afterburner cone at the thruster nozzle
+ * Unit: game units. Constraints: must be positive.
+ */
+export const SPACESHIP_BOOST_PLUME_RADIUS = 0.55;
+/**
+ * Relative radius and length scale of the inner white-hot core cone
+ * Unit: ratio (0-1). Constraints: must be positive.
+ */
+export const SPACESHIP_BOOST_PLUME_INNER_SCALE = 0.52;
+/**
+ * Angular frequency for the subtle afterburner plasma flicker during boost
+ * Unit: radians per second. Constraints: must be non-negative.
+ */
+export const SPACESHIP_BOOST_PLUME_FLICKER_FREQUENCY = 85.0;
+/**
+ * Relative length amplitude of the subtle afterburner plasma flicker
+ * Unit: ratio (0-1). Constraints: keep small to avoid distracting strobing.
+ */
+export const SPACESHIP_BOOST_PLUME_FLICKER_AMPLITUDE = 0.08;
+/**
+ * Color of the outer additive afterburner plume cone
+ */
+export const SPACESHIP_BOOST_PLUME_COLOR = '#00ffff';
+/**
+ * Color of the inner additive white-hot afterburner core cone
+ */
+export const SPACESHIP_BOOST_PLUME_CORE_COLOR = '#ffffff';
+/**
+ * Number of staggered anchored slipstream rings spawned per Annihilation boost
+ * Unit: count. Constraints: must be a positive integer.
+ */
+export const SPACESHIP_BOOST_RING_COUNT = 2;
+/**
+ * Delay before spawning each subsequent slipstream ring so motion separates them in world space
+ * Unit: seconds. Constraints: must be non-negative.
+ */
+export const SPACESHIP_BOOST_RING_STAGGER_SECONDS = 0.085;
+/**
+ * Active lifetime of each anchored expanding slipstream ring
+ * Unit: seconds. Constraints: must be positive.
+ */
+export const SPACESHIP_BOOST_RING_DURATION = 0.45;
+/**
+ * Initial radius of each slipstream ring at spawn
+ * Unit: game units. Constraints: must be positive.
+ */
+export const SPACESHIP_BOOST_RING_START_RADIUS = 2.0;
+/**
+ * Final radius each slipstream ring expands to before fading out
+ * Unit: game units. Constraints: must be greater than start radius.
+ */
+export const SPACESHIP_BOOST_RING_END_RADIUS = 9.5;
+/**
+ * Tilt angle around local X so each ring reads as a 3D hoop from the top-down +Z camera
+ * Unit: radians.
+ */
+export const SPACESHIP_BOOST_RING_TILT_RADIANS = 1.05;
+/**
+ * Color of the anchored additive slipstream rings
+ */
+export const SPACESHIP_BOOST_RING_COLOR = '#66ffff';
+/**
+ * Additional ribbon width multiplier applied to SpaceshipTrail samples stamped at peak boost
+ * Unit: multiplier offset (1.35 -> 2.35x normal width at peak boost).
+ */
+export const SPACESHIP_BOOST_TRAIL_WIDTH_BOOST = 1.35;
+/**
+ * Blend amount shifting SpaceshipTrail vertex RGB toward white at peak boost
+ * Unit: ratio (0-1).
+ */
+export const SPACESHIP_BOOST_TRAIL_CORE_BLEND = 0.75;
+/**
+ * Extra vertex opacity multiplier applied to SpaceshipTrail samples stamped at peak boost
+ * Unit: multiplier offset (final alpha clamped to 1.0).
+ */
+export const SPACESHIP_BOOST_TRAIL_ALPHA_BOOST = 0.35;
 
 // --- Trail Configuration ---
 /**
@@ -198,12 +347,18 @@ export const SPACESHIP_SCALE = 1.0;
  * Number of segments in the trail
  * Unit: count. Constraints: higher = smoother/longer.
  */
-export const SPACESHIP_TRAIL_LENGTH = 100;
+export const SPACESHIP_TRAIL_LENGTH = 180;
 /**
  * Rate at which the trail fades out
  * Unit: decay rate. Constraints: higher = shorter-lived.
  */
 export const SPACESHIP_TRAIL_DECAY = 1.0;
+/**
+ * Mass of the Spaceship used for momentum exchange during collisions
+ * Scaled relative to Comets (~440), Planets (2200-4000), and the Sun (20000+).
+ * Unit: mass units. Constraints: must be positive.
+ */
+export const SPACESHIP_MASS = 150.0;
 /**
  * Ship speed master multiplier
  * Master speed multiplier for the physics simulation. Must be positive.

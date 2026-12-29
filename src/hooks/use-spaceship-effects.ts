@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type Group,
   type Mesh,
+  type MeshBasicMaterial,
   MeshStandardMaterial,
   type Object3D,
   Quaternion,
@@ -12,9 +13,13 @@ import {
 } from 'three';
 import { APP_SUN_POS } from '../app.config';
 import { GAME_OVER_SCREEN_TRANSITION_DIE_DELAY } from '../components/ui/game-over-screen.config';
-import { calculateAnnihilationConeParameters } from '../entities/shockwave';
+import {
+  calculateAnnihilationConeParameters,
+  calculateShockwaveExpansionDuration,
+} from '../entities/shockwave';
 import {
   SHOCKWAVE_CONE_EDGE_SOFTNESS,
+  SHOCKWAVE_CONE_MIST_OPACITY,
   SHOCKWAVE_EXPANSION_SPEED,
   SHOCKWAVE_MAX_SCALE,
   SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
@@ -24,7 +29,8 @@ import { SOLAR_SYSTEM_DT_MAX } from '../entities/solar-system.config';
 import {
   SPACESHIP_BOOST_EFFECT_DURATION,
   SPACESHIP_BOOST_EMISSIVE_MULT,
-  SPACESHIP_BOOST_SCALE_MULT,
+  SPACESHIP_BOOST_PLUME_FLICKER_AMPLITUDE,
+  SPACESHIP_BOOST_PLUME_FLICKER_FREQUENCY,
   SPACESHIP_EMISSIVE_INTENSITY,
   SPACESHIP_ORIENTATION_THRESHOLD,
   SPACESHIP_SPEED_MULTIPLIER,
@@ -76,10 +82,17 @@ export function useSpaceshipEffects({
 }: UseSpaceshipEffectsProps) {
   const shockwaveRef = useRef<Mesh>(null);
   const shockwaveElapsedRef = useRef(0);
+  const shockwaveExpansionDurationRef = useRef(SHOCKWAVE_SPACESHIP_EXPANSION_DURATION);
   const shockwaveInitializedRef = useRef(false);
   const spaceshipMeshRef = useRef<Mesh | null>(null);
   const trailRef = useRef<Group>(null);
   const boostTimerRef = useRef(0);
+  const boostIntensityRef = useRef(0);
+  const boostEventCounterRef = useRef(0);
+  const boostPlumesGroupRef = useRef<Group | null>(null);
+  const boostPlumeOuterMaterialRef = useRef<MeshBasicMaterial | null>(null);
+  const boostPlumeInnerMaterialRef = useRef<MeshBasicMaterial | null>(null);
+  const wasPlumeActiveRef = useRef(false);
 
   const cachedMaterialsRef = useRef<CachedMaterialItem[]>([]);
   const lastProcessedMeshRef = useRef<Mesh | null>(null);
@@ -100,6 +113,7 @@ export function useSpaceshipEffects({
   useEffect(() => {
     if (gameStarted && !prevGameStartedRef.current && !isDying && !isFinishing) {
       boostTimerRef.current = SPACESHIP_BOOST_EFFECT_DURATION;
+      boostEventCounterRef.current += 1;
     }
     prevGameStartedRef.current = gameStarted;
   }, [gameStarted, isDying, isFinishing]);
@@ -134,6 +148,7 @@ export function useSpaceshipEffects({
   useEffect(() => {
     if (!isSpaceshipAnnihilated && !isDying && shockwaveRef.current) {
       shockwaveElapsedRef.current = 0;
+      shockwaveExpansionDurationRef.current = SHOCKWAVE_SPACESHIP_EXPANSION_DURATION;
       shockwaveInitializedRef.current = false;
       const shockwaveMesh = shockwaveRef.current;
       shockwaveMesh.visible = false;
@@ -192,10 +207,16 @@ export function useSpaceshipEffects({
         shockwaveMesh.position.copy(currentPos);
         shockwaveMesh.visible = true;
 
-        const spaceshipSpeed = currentVel.length();
-        const headingAngle = spaceshipSpeed > 1e-4 ? Math.atan2(currentVel.y, currentVel.x) : 0;
-        const coneParameters = calculateAnnihilationConeParameters(spaceshipSpeed);
+        const coneVelocity = systemRef.current.spaceshipImpactConeVelocity ?? currentVel;
+        const coneSpeed = coneVelocity.length();
+        const headingAngle = coneSpeed > 1e-4 ? Math.atan2(coneVelocity.y, coneVelocity.x) : 0;
+        const coneParameters = calculateAnnihilationConeParameters(coneSpeed);
         const coneReach = SHOCKWAVE_MAX_SCALE * coneParameters.coneLengthMultiplier;
+        shockwaveExpansionDurationRef.current = calculateShockwaveExpansionDuration(
+          coneReach,
+          coneSpeed,
+          SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
+        );
 
         if (shockwaveMesh.rotation) {
           shockwaveMesh.rotation.z = headingAngle;
@@ -233,6 +254,7 @@ export function useSpaceshipEffects({
           '#ff4444',
           '#00ffff',
           'spaceship',
+          systemRef.current.spaceshipImpactDebrisSpeedScale ?? 1.0,
         );
       }
 
@@ -240,11 +262,9 @@ export function useSpaceshipEffects({
         // skip updates once the anchored cone shockwave has fully faded out
         if (shockwaveMesh.visible) {
           shockwaveElapsedRef.current += actualDelta;
-          const expansionProgress = Math.min(
-            1.0,
-            shockwaveElapsedRef.current / SHOCKWAVE_SPACESHIP_EXPANSION_DURATION,
-          );
-          const fadeOutStart = SHOCKWAVE_SPACESHIP_EXPANSION_DURATION * 0.5;
+          const expansionDuration = shockwaveExpansionDurationRef.current;
+          const expansionProgress = Math.min(1.0, shockwaveElapsedRef.current / expansionDuration);
+          const fadeOutStart = expansionDuration * 0.5;
           const fadeOutDuration = Math.max(
             0.05,
             GAME_OVER_SCREEN_TRANSITION_DIE_DELAY - fadeOutStart,
@@ -265,7 +285,7 @@ export function useSpaceshipEffects({
             shockwaveMesh.material.uniforms.uInnerProgress.value = innerProgress;
           }
           shockwaveMesh.material.uniforms.uOpacity.value =
-            fadeInAlpha * Math.max(0, 1.0 - fadeOutProgress);
+            fadeInAlpha * Math.max(0, 1.0 - fadeOutProgress) * SHOCKWAVE_CONE_MIST_OPACITY;
           if (overallFadeProgress >= 1.0) {
             shockwaveMesh.material.uniforms.uOpacity.value = 0;
             if (shockwaveMesh.material.uniforms.uInnerProgress) {
@@ -298,10 +318,38 @@ export function useSpaceshipEffects({
       if (spaceshipRef.current) {
         spaceshipRef.current.visible = false;
       }
+      boostTimerRef.current = 0;
+      boostIntensityRef.current = 0;
+      if (wasPlumeActiveRef.current) {
+        if (boostPlumesGroupRef.current) {
+          boostPlumesGroupRef.current.visible = false;
+        }
+        if (boostPlumeOuterMaterialRef.current) {
+          boostPlumeOuterMaterialRef.current.opacity = 0;
+        }
+        if (boostPlumeInnerMaterialRef.current) {
+          boostPlumeInnerMaterialRef.current.opacity = 0;
+        }
+        wasPlumeActiveRef.current = false;
+      }
     } else if (spaceshipRef.current) {
       // manage ship visibility
       if (levelFinished || isFinishing) {
         spaceshipRef.current.visible = false;
+        boostTimerRef.current = 0;
+        boostIntensityRef.current = 0;
+        if (wasPlumeActiveRef.current) {
+          if (boostPlumesGroupRef.current) {
+            boostPlumesGroupRef.current.visible = false;
+          }
+          if (boostPlumeOuterMaterialRef.current) {
+            boostPlumeOuterMaterialRef.current.opacity = 0;
+          }
+          if (boostPlumeInnerMaterialRef.current) {
+            boostPlumeInnerMaterialRef.current.opacity = 0;
+          }
+          wasPlumeActiveRef.current = false;
+        }
       } else if (isStarting) {
         spaceshipRef.current.visible = gameStarted;
       } else {
@@ -320,6 +368,7 @@ export function useSpaceshipEffects({
     ) {
       if (triggerBoostRef.current) {
         boostTimerRef.current = SPACESHIP_BOOST_EFFECT_DURATION;
+        boostEventCounterRef.current += 1;
         triggerBoostRef.current = false;
       }
 
@@ -351,17 +400,55 @@ export function useSpaceshipEffects({
           spaceshipRef.current.quaternion.slerp(tempQuat, rotationSmoothing);
         }
 
-        // update boost and atmosphere presentation (scale/glow)
+        // keep spaceship hull scale constant so camera motion stays easy to read
+        spaceshipRef.current.scale.set(1, 1, 1);
+
+        // update afterburner boost plumes, trail intensity, and atmosphere glow
         let emissiveValue: number;
 
         if (boostTimerRef.current > 0) {
-          boostTimerRef.current -= delta;
+          boostTimerRef.current = Math.max(0, boostTimerRef.current - delta);
           const progress = boostTimerRef.current / SPACESHIP_BOOST_EFFECT_DURATION;
-          const scale = 1.0 + Math.sin(progress * Math.PI) * (SPACESHIP_BOOST_SCALE_MULT - 1.0);
-          spaceshipRef.current.scale.set(scale, scale, scale);
+          const plumeEnvelope = progress ** 0.7;
+          const flicker =
+            1.0 -
+            SPACESHIP_BOOST_PLUME_FLICKER_AMPLITUDE +
+            SPACESHIP_BOOST_PLUME_FLICKER_AMPLITUDE *
+              Math.sin(boostTimerRef.current * SPACESHIP_BOOST_PLUME_FLICKER_FREQUENCY);
+
+          boostIntensityRef.current = plumeEnvelope;
           emissiveValue = SPACESHIP_EMISSIVE_INTENSITY + progress * SPACESHIP_BOOST_EMISSIVE_MULT;
+
+          if (boostPlumesGroupRef.current) {
+            boostPlumesGroupRef.current.visible = true;
+            const plumeWidthScale = 0.55 + 0.45 * plumeEnvelope;
+            boostPlumesGroupRef.current.scale.set(
+              plumeWidthScale,
+              Math.max(0.05, plumeEnvelope * flicker),
+              plumeWidthScale,
+            );
+          }
+          if (boostPlumeOuterMaterialRef.current) {
+            boostPlumeOuterMaterialRef.current.opacity = 0.85 * plumeEnvelope;
+          }
+          if (boostPlumeInnerMaterialRef.current) {
+            boostPlumeInnerMaterialRef.current.opacity = 0.95 * plumeEnvelope;
+          }
+          wasPlumeActiveRef.current = true;
         } else {
-          spaceshipRef.current.scale.set(1, 1, 1);
+          boostIntensityRef.current = 0;
+          if (wasPlumeActiveRef.current) {
+            if (boostPlumesGroupRef.current) {
+              boostPlumesGroupRef.current.visible = false;
+            }
+            if (boostPlumeOuterMaterialRef.current) {
+              boostPlumeOuterMaterialRef.current.opacity = 0;
+            }
+            if (boostPlumeInnerMaterialRef.current) {
+              boostPlumeInnerMaterialRef.current.opacity = 0;
+            }
+            wasPlumeActiveRef.current = false;
+          }
 
           let warmingGlow = 0;
           if (orbitingPlanetIndex !== null && currentOrbitRadiusRef.current !== null) {
@@ -430,5 +517,10 @@ export function useSpaceshipEffects({
     spaceshipMeshRef,
     trailRef,
     laserPoints,
+    boostIntensityRef,
+    boostEventCounterRef,
+    boostPlumesGroupRef,
+    boostPlumeOuterMaterialRef,
+    boostPlumeInnerMaterialRef,
   };
 }

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseCssColorToThreeColor } from './use-theme-colors';
+import {
+  parseCssColorToThreeColor,
+  resetCachedThemeColors,
+  useThemeColors,
+} from './use-theme-colors';
 
 describe('parseCssColorToThreeColor', () => {
   afterEach(() => {
@@ -29,5 +33,29 @@ describe('parseCssColorToThreeColor', () => {
     expect(parseCssColorToThreeColor('#ff0000').getHexString()).toBe('ff0000');
     expect(parseCssColorToThreeColor('').getHexString()).toBe('ffffff');
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('useThemeColors', () => {
+  afterEach(() => {
+    resetCachedThemeColors();
+    vi.restoreAllMocks();
+  });
+
+  it('caches computed theme colors so getComputedStyle runs only once', () => {
+    resetCachedThemeColors();
+    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      getPropertyValue: () => 'rgba(0, 255, 255, 1)',
+    } as unknown as CSSStyleDeclaration);
+
+    const firstResult = useThemeColors();
+    const secondResult = useThemeColors();
+
+    expect(secondResult).toBe(firstResult);
+    expect(getComputedStyleSpy).toHaveBeenCalledTimes(1);
+
+    resetCachedThemeColors();
+    useThemeColors();
+    expect(getComputedStyleSpy).toHaveBeenCalledTimes(2);
   });
 });

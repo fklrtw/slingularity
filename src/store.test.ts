@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DIFFICULTY_DEFAULT_PRESET,
   DIFFICULTY_ENERGY_DIST,
@@ -8,9 +8,12 @@ import {
   DIFFICULTY_SCORING_INITIAL_SCORE_BASE,
   DIFFICULTY_SUN_GROWTH,
 } from './difficulty.config';
-import { SOLAR_SYSTEM_VELOCITY_MAX } from './entities/solar-system.config';
+import {
+  SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
+  SOLAR_SYSTEM_VELOCITY_MAX,
+} from './entities/solar-system.config';
 import { SUN_CORE_SIZE } from './entities/sun.config';
-import { useGameStore } from './store';
+import { computeNextSunRadius, useGameStore } from './store';
 import { TEXT_REASON_SUN_CONSUMED } from './text.config';
 import { scaleAsymptotic } from './utils/difficulty';
 
@@ -872,5 +875,398 @@ describe('useGameStore', () => {
     expect(updatedState.planetsOrbited).toBe(initialPlanetsOrbited);
     expect(updatedState.floatingScores).toHaveLength(0);
     expect(updatedState.annihilatedPlanets.size).toBe(0);
+  });
+
+  it('skips localStorage.setItem for high-frequency non-persisted updates and writes when settings change', () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    // trigger one persisted write to ensure cache is primed
+    useGameStore.getState().updateSettings({ sfxVolume: 0.75 });
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+    setItemSpy.mockClear();
+    useGameStore.getState().growSun(0.01);
+    useGameStore.getState().setVelocity(420);
+    useGameStore.getState().setDistToSun(180);
+    useGameStore.getState().updateSpaceshipTelemetry(450, 190, 7.5, 1 / 60);
+
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(useGameStore.getState().velocity).toBe(450);
+    expect(useGameStore.getState().distToSun).toBe(190);
+
+    // updating a persisted field must write to localStorage
+    useGameStore.getState().updateSettings({ sfxVolume: 0.5 });
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    setItemSpy.mockRestore();
+  });
+
+  it('does not notify subscribers for no-op growSun, addDistance, and tickTime calls while loading, starting, or in menus', () => {
+    const store = useGameStore.getState();
+    store.resetGame(false);
+    const subscriberSpy = vi.fn();
+    const unsubscribe = useGameStore.subscribe(subscriberSpy);
+
+    try {
+      // loading state
+      useGameStore.setState({ isLoadingLevel: true, isStarting: false, settingsMenuOpen: false });
+      subscriberSpy.mockClear();
+      useGameStore.getState().growSun(1 / 600);
+      useGameStore.getState().addDistance(10);
+      useGameStore.getState().tickTime(1 / 600);
+      expect(subscriberSpy).not.toHaveBeenCalled();
+
+      // starting state
+      useGameStore.setState({ isLoadingLevel: false, isStarting: true, settingsMenuOpen: false });
+      subscriberSpy.mockClear();
+      useGameStore.getState().growSun(1 / 600);
+      useGameStore.getState().addDistance(10);
+      useGameStore.getState().tickTime(1 / 600);
+      expect(subscriberSpy).not.toHaveBeenCalled();
+
+      // settings menu open state
+      useGameStore.setState({ isLoadingLevel: false, isStarting: false, settingsMenuOpen: true });
+      subscriberSpy.mockClear();
+      useGameStore.getState().growSun(1 / 600);
+      useGameStore.getState().addDistance(10);
+      useGameStore.getState().tickTime(1 / 600);
+      expect(subscriberSpy).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('batches N accumulated ticks in syncSimulationTelemetry to match N individual updates with at most 1 notification', () => {
+    const tickCount = 10;
+    const fixedDt = 1 / 600;
+    const speed = 420;
+    const distancePerTick = speed * fixedDt;
+    const distToSun = 185;
+
+    // baseline: 10 individual growSun + updateSpaceshipTelemetry calls
+    useGameStore.getState().resetGame(false);
+    useGameStore.setState({
+      isLoadingLevel: false,
+      isStarting: false,
+      settingsMenuOpen: false,
+      gameStarted: true,
+      isDebug: false,
+      orbitingPlanetIndex: null,
+    });
+    for (let tickIndex = 0; tickIndex < tickCount; tickIndex++) {
+      useGameStore.getState().growSun(fixedDt);
+      useGameStore.getState().updateSpaceshipTelemetry(speed, distToSun, distancePerTick, fixedDt);
+    }
+    const singleTickState = useGameStore.getState();
+
+    // batched: advance authoritative sun radius 10 times, then flush once
+    useGameStore.getState().resetGame(false);
+    useGameStore.setState({
+      isLoadingLevel: false,
+      isStarting: false,
+      settingsMenuOpen: false,
+      gameStarted: true,
+      isDebug: false,
+      orbitingPlanetIndex: null,
+    });
+    const initialSunRadius = useGameStore.getState().sunRadius;
+    const sunGrowthRate = useGameStore.getState().sunGrowthRate;
+    const sunSupernovaRadius = useGameStore.getState().sunSupernovaRadius;
+    let authoritativeSunRadius = initialSunRadius;
+    for (let tickIndex = 0; tickIndex < tickCount; tickIndex++) {
+      authoritativeSunRadius = computeNextSunRadius(
+        authoritativeSunRadius,
+        sunGrowthRate,
+        'normal',
+        sunSupernovaRadius,
+        fixedDt,
+      ).radius;
+    }
+    const subscriberSpy = vi.fn();
+    const unsubscribe = useGameStore.subscribe(subscriberSpy);
+    try {
+      useGameStore
+        .getState()
+        .syncSimulationTelemetry(
+          authoritativeSunRadius,
+          true,
+          false,
+          false,
+          speed,
+          distToSun,
+          distancePerTick * tickCount,
+          fixedDt * tickCount,
+          true,
+        );
+      expect(subscriberSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+
+    const batchedState = useGameStore.getState();
+    expect(batchedState.sunRadius).toBe(singleTickState.sunRadius);
+    expect(batchedState.distanceTraveled).toBeCloseTo(singleTickState.distanceTraveled, 8);
+    expect(batchedState.travelDistanceSinceOrbit).toBeCloseTo(
+      singleTickState.travelDistanceSinceOrbit,
+      8,
+    );
+    expect(batchedState.score.toNumber()).toBeCloseTo(singleTickState.score.toNumber(), 6);
+    expect(batchedState.velocity).toBe(speed);
+    expect(batchedState.distToSun).toBe(distToSun);
+  });
+
+  it('applies concurrent supernova transition without deducting post-game-over penalties or copying full state', () => {
+    useGameStore.getState().resetGame(false);
+    useGameStore.setState({
+      isLoadingLevel: false,
+      isStarting: false,
+      settingsMenuOpen: false,
+      gameStarted: true,
+      levelFinished: false,
+      isFinishing: false,
+      sunStatus: 'normal',
+      sunRadius: 99,
+      sunSupernovaRadius: 100,
+    });
+    const scoreBefore = useGameStore.getState().score.toNumber();
+
+    useGameStore.getState().syncSimulationTelemetry(100, true, true, false, 300, 120, 50, 1, true);
+
+    const stateAfter = useGameStore.getState();
+    expect(stateAfter.sunStatus).toBe('supernova_flash');
+    expect(stateAfter.sunRadius).toBe(100);
+    expect(stateAfter.gameOver).toBe(true);
+    expect(stateAfter.velocity).toBe(300);
+    expect(stateAfter.distToSun).toBe(120);
+    // score must not decrease on the same flush that ends the run via supernova
+    expect(stateAfter.score.toNumber()).toBe(scoreBefore);
+  });
+
+  it('produces bit-identical sunRadius across flush intervals of 1, 10, and 600 ticks', () => {
+    const totalTicks = 600;
+    const fixedStep = SOLAR_SYSTEM_FIXED_PHYSICS_STEP;
+    const supernovaRadius = 10000;
+
+    // pure reference computed by stepping computeNextSunRadius 600 times
+    useGameStore.getState().resetGame(false);
+    useGameStore.setState({
+      isLoadingLevel: false,
+      isStarting: false,
+      settingsMenuOpen: false,
+      gameStarted: true,
+      sunStatus: 'normal',
+      sunSupernovaRadius: supernovaRadius,
+    });
+    const initialSunRadius = useGameStore.getState().sunRadius;
+    const sunGrowthRate = useGameStore.getState().sunGrowthRate;
+
+    let expectedRadius = initialSunRadius;
+    for (let tickIndex = 0; tickIndex < totalTicks; tickIndex++) {
+      const nextSun = computeNextSunRadius(
+        expectedRadius,
+        sunGrowthRate,
+        'normal',
+        supernovaRadius,
+        fixedStep,
+      );
+      expectedRadius = nextSun.radius;
+    }
+
+    const runWithFlushInterval = (flushInterval: number): number => {
+      useGameStore.getState().resetGame(false);
+      useGameStore.setState({
+        isLoadingLevel: false,
+        isStarting: false,
+        settingsMenuOpen: false,
+        gameStarted: true,
+        sunStatus: 'normal',
+        sunRadius: initialSunRadius,
+        sunGrowthRate,
+        sunSupernovaRadius: supernovaRadius,
+      });
+
+      let holderRadius = initialSunRadius;
+      let hasPendingSunUpdate = false;
+      let reachedSupernovaBoundary = false;
+      let reachedCollapseTarget = false;
+
+      for (let tickIndex = 1; tickIndex <= totalTicks; tickIndex++) {
+        const nextSun = computeNextSunRadius(
+          holderRadius,
+          sunGrowthRate,
+          useGameStore.getState().sunStatus,
+          supernovaRadius,
+          fixedStep,
+        );
+        holderRadius = nextSun.radius;
+        hasPendingSunUpdate = true;
+        if (nextSun.reachedSupernovaBoundary) {
+          reachedSupernovaBoundary = true;
+        }
+        if (nextSun.reachedCollapseTarget) {
+          reachedCollapseTarget = true;
+        }
+
+        if (tickIndex % flushInterval === 0 || tickIndex === totalTicks) {
+          (
+            useGameStore.getState().syncSimulationTelemetry as unknown as (
+              ...args: unknown[]
+            ) => void
+          )(
+            holderRadius,
+            hasPendingSunUpdate,
+            reachedSupernovaBoundary,
+            reachedCollapseTarget,
+            0,
+            100,
+            0,
+            0,
+            false,
+          );
+          hasPendingSunUpdate = false;
+          reachedSupernovaBoundary = false;
+          reachedCollapseTarget = false;
+        }
+      }
+
+      return useGameStore.getState().sunRadius;
+    };
+
+    const radiusFlushEvery1 = runWithFlushInterval(1);
+    const radiusFlushEvery10 = runWithFlushInterval(10);
+    const radiusFlushEvery600 = runWithFlushInterval(600);
+
+    expect(radiusFlushEvery1).toBe(expectedRadius);
+    expect(radiusFlushEvery10).toBe(expectedRadius);
+    expect(radiusFlushEvery600).toBe(expectedRadius);
+  });
+
+  it('fires supernova boundary and collapse target transitions consistently across flush intervals', () => {
+    const fixedStep = SOLAR_SYSTEM_FIXED_PHYSICS_STEP;
+
+    const runSupernova = (flushInterval: number) => {
+      useGameStore.getState().resetGame(false);
+      const startRadius = 99.9;
+      const boundaryRadius = 100.0;
+      useGameStore.setState({
+        isLoadingLevel: false,
+        isStarting: false,
+        settingsMenuOpen: false,
+        gameStarted: true,
+        levelFinished: false,
+        isFinishing: false,
+        sunStatus: 'normal',
+        sunRadius: startRadius,
+        sunGrowthRate: 0.5,
+        sunSupernovaRadius: boundaryRadius,
+      });
+
+      let holderRadius = startRadius;
+      let hasPendingSunUpdate = false;
+      let reachedSupernovaBoundary = false;
+
+      for (let tickIndex = 1; tickIndex <= 50; tickIndex++) {
+        const nextSun = computeNextSunRadius(
+          holderRadius,
+          0.5,
+          useGameStore.getState().sunStatus,
+          boundaryRadius,
+          fixedStep,
+        );
+        holderRadius = nextSun.radius;
+        hasPendingSunUpdate = true;
+        if (nextSun.reachedSupernovaBoundary) {
+          reachedSupernovaBoundary = true;
+        }
+        if (tickIndex % flushInterval === 0 || nextSun.reachedSupernovaBoundary) {
+          (
+            useGameStore.getState().syncSimulationTelemetry as unknown as (
+              ...args: unknown[]
+            ) => void
+          )(
+            holderRadius,
+            hasPendingSunUpdate,
+            reachedSupernovaBoundary,
+            false,
+            0,
+            100,
+            0,
+            0,
+            false,
+          );
+          hasPendingSunUpdate = false;
+          reachedSupernovaBoundary = false;
+          if (useGameStore.getState().sunStatus === 'supernova_flash') {
+            break;
+          }
+        }
+      }
+
+      return {
+        sunRadius: useGameStore.getState().sunRadius,
+        sunStatus: useGameStore.getState().sunStatus,
+        gameOver: useGameStore.getState().gameOver,
+      };
+    };
+
+    const supernovaEvery1 = runSupernova(1);
+    const supernovaEvery10 = runSupernova(10);
+    expect(supernovaEvery1.sunStatus).toBe('supernova_flash');
+    expect(supernovaEvery1.gameOver).toBe(true);
+    expect(supernovaEvery10).toEqual(supernovaEvery1);
+    expect(supernovaEvery10.sunRadius).toBe(supernovaEvery1.sunRadius);
+
+    const runCollapse = (flushInterval: number) => {
+      useGameStore.getState().resetGame(false);
+      const startRadius = SUN_CORE_SIZE * 2;
+      useGameStore.setState({
+        isLoadingLevel: false,
+        isStarting: false,
+        settingsMenuOpen: false,
+        gameStarted: true,
+        sunStatus: 'collapsing',
+        sunRadius: startRadius,
+      });
+
+      let holderRadius = startRadius;
+      let hasPendingSunUpdate = false;
+      let reachedCollapseTarget = false;
+
+      for (let tickIndex = 1; tickIndex <= 200; tickIndex++) {
+        const nextSun = computeNextSunRadius(
+          holderRadius,
+          0,
+          useGameStore.getState().sunStatus,
+          1000,
+          fixedStep,
+        );
+        holderRadius = nextSun.radius;
+        hasPendingSunUpdate = true;
+        if (nextSun.reachedCollapseTarget) {
+          reachedCollapseTarget = true;
+        }
+        if (tickIndex % flushInterval === 0 || nextSun.reachedCollapseTarget) {
+          (
+            useGameStore.getState().syncSimulationTelemetry as unknown as (
+              ...args: unknown[]
+            ) => void
+          )(holderRadius, hasPendingSunUpdate, false, reachedCollapseTarget, 0, 100, 0, 0, false);
+          hasPendingSunUpdate = false;
+          reachedCollapseTarget = false;
+          if (useGameStore.getState().sunStatus === 'remnant') {
+            break;
+          }
+        }
+      }
+
+      return {
+        sunRadius: useGameStore.getState().sunRadius,
+        sunStatus: useGameStore.getState().sunStatus,
+      };
+    };
+
+    const collapseEvery1 = runCollapse(1);
+    const collapseEvery10 = runCollapse(10);
+    expect(collapseEvery1.sunStatus).toBe('remnant');
+    expect(collapseEvery10).toEqual(collapseEvery1);
+    expect(collapseEvery10.sunRadius).toBe(collapseEvery1.sunRadius);
   });
 });

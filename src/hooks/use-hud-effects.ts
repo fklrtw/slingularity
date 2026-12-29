@@ -7,6 +7,7 @@ import {
   HUD_COCKPIT_PROXIMITY_FADE_DISTANCE_PX,
   HUD_COCKPIT_PROXIMITY_MIN_OPACITY,
   HUD_DEBUG_UPDATE_INTERVAL_MS,
+  HUD_TELEMETRY_UPDATE_INTERVAL_MS,
   HUD_VELOCITY_ARC_LENGTH,
 } from '../components/ui/hud.config';
 import { DIFFICULTY_SCORING_SCORE_CRITICAL_THRESHOLD } from '../difficulty.config';
@@ -163,13 +164,27 @@ export function useHudEffects({
   useEffect(() => {
     let frameCount = 0;
     let lastFramesPerSecondTime = performance.now();
+    let lastTelemetryUpdateTime = Number.NEGATIVE_INFINITY;
     let lastDebugUpdateTime = Number.NEGATIVE_INFINITY;
     let animationFrameId: number;
     let currentFramesPerSecond = 0;
     let lastCockpitOpacity = 1;
     let cachedCockpitRect: CockpitBoundingRect | null = null;
+    let cachedViewportWidth = window.innerWidth;
+    let cachedViewportHeight = window.innerHeight;
     let previousPlanetsReference: CelestialBodyData[] | null = null;
     let planetMarkerEntries: PlanetMarkerEntry[] = [];
+    let lastScoreText = '';
+    let lastScoreColor = '';
+    let lastScoreShadow = '';
+    let lastDistanceText = '';
+    let lastSunScaleRatio = Number.NaN;
+    let lastSunColor = '';
+    let lastSpaceshipPercent = Number.NaN;
+    let lastSpaceshipVisible: boolean | null = null;
+    let lastVelocityText = '';
+    let lastVelocityColor = '';
+    let lastStrokeDashoffset = Number.NaN;
 
     const {
       scoreRef,
@@ -184,8 +199,10 @@ export function useHudEffects({
       cockpitBarRef,
     } = domRefs;
 
-    // measure and cache cockpit bar bounds to avoid forcing layout inside the frame loop
+    // measure and cache cockpit bar bounds and viewport size to avoid forcing layout in the frame loop
     const measureCockpitBarRect = () => {
+      cachedViewportWidth = window.innerWidth;
+      cachedViewportHeight = window.innerHeight;
       const cockpitBarElement = cockpitBarRef?.current;
       if (!cockpitBarElement) {
         cachedCockpitRect = null;
@@ -220,171 +237,227 @@ export function useHudEffects({
       // access store directly to avoid triggering React re-renders
       const state = useGameStore.getState();
 
-      // update score value, critical color, and glow intensity
-      if (scoreRef.current) {
-        scoreRef.current.textContent = state.score.integerValue().toString();
+      // throttle numeric readouts, gauges, and markers to ~15 Hz to reduce DOM layout/paint overhead
+      if (now - lastTelemetryUpdateTime >= HUD_TELEMETRY_UPDATE_INTERVAL_MS) {
+        lastTelemetryUpdateTime = now;
 
-        const scoreValue = state.score.toNumber();
-        const scoreRatio = Math.min(
-          1,
-          Math.max(0, scoreValue / DIFFICULTY_SCORING_SCORE_CRITICAL_THRESHOLD),
-        );
-        const scoreColor = scoreColorScale(scoreRatio).hex();
-        scoreRef.current.style.color = scoreColor;
-        scoreRef.current.style.textShadow = `0 0 ${10 + (1 - scoreRatio) * 10}px ${scoreColor}`;
-      }
+        // update score value, critical color, and glow intensity only when changed
+        if (scoreRef.current) {
+          const nextScoreText = state.score.integerValue().toString();
+          if (nextScoreText !== lastScoreText) {
+            scoreRef.current.textContent = nextScoreText;
+            lastScoreText = nextScoreText;
+          }
 
-      // update traveled distance odometer readout
-      if (distanceRef.current) {
-        distanceRef.current.textContent = `${Math.floor(state.distanceTraveled)}u`;
-      }
-
-      // use live portal distance when initialized so the sun gauge hits 100% at consumption
-      const livePortalDistance =
-        state.isPortalInitialized && state.portalPosition
-          ? state.portalPosition.distanceTo(APP_SUN_POS)
-          : 0;
-      const effectivePortalDistance =
-        livePortalDistance > 0 ? livePortalDistance : state.lastPlanetDist;
-
-      // update sun expansion hazard bar width, color, and glow
-      if (sunBarRef.current) {
-        const sunExpansionPercent = Math.min(
-          100,
-          Math.max(0, (state.sunRadius / effectivePortalDistance) * 100),
-        );
-        sunBarRef.current.style.width = `${sunExpansionPercent}%`;
-
-        const sunColor = getSunColor(sunExpansionPercent, sunColorScale);
-        sunBarRef.current.style.background = sunColor;
-        sunBarRef.current.style.boxShadow = `0 0 10px ${sunColor}`;
-      }
-
-      // update Spaceship position marker along the sun expansion gauge
-      if (spaceshipMarkerRef.current) {
-        if (state.distToSun <= effectivePortalDistance) {
-          const spaceshipPercent = Math.min(
-            100,
-            Math.max(0, (state.distToSun / effectivePortalDistance) * 100),
+          const scoreValue = state.score.toNumber();
+          const scoreRatio = Math.min(
+            1,
+            Math.max(0, scoreValue / DIFFICULTY_SCORING_SCORE_CRITICAL_THRESHOLD),
           );
-          spaceshipMarkerRef.current.style.left = `${spaceshipPercent}%`;
-          spaceshipMarkerRef.current.style.display = 'block';
-        } else {
-          spaceshipMarkerRef.current.style.display = 'none';
+          const scoreColor = scoreColorScale(scoreRatio).hex();
+          if (scoreColor !== lastScoreColor) {
+            scoreRef.current.style.color = scoreColor;
+            lastScoreColor = scoreColor;
+          }
+          const scoreShadow = `0 0 ${10 + (1 - scoreRatio) * 10}px ${scoreColor}`;
+          if (scoreShadow !== lastScoreShadow) {
+            scoreRef.current.style.textShadow = scoreShadow;
+            lastScoreShadow = scoreShadow;
+          }
         }
-      }
 
-      // update per-planet position markers along the sun expansion gauge
-      if (planetMarkersRef?.current) {
-        const planets = systemRef?.current?.planets ?? null;
+        // update traveled distance odometer readout only when the integer value changes
+        if (distanceRef.current) {
+          const nextDistanceText = `${Math.floor(state.distanceTraveled)}u`;
+          if (nextDistanceText !== lastDistanceText) {
+            distanceRef.current.textContent = nextDistanceText;
+            lastDistanceText = nextDistanceText;
+          }
+        }
 
-        // rebuild marker DOM nodes only when the level planet array reference changes
-        if (planets !== previousPlanetsReference) {
-          planetMarkersRef.current.replaceChildren();
-          planetMarkerEntries = [];
+        // use live portal distance when initialized so the sun gauge hits 100% at consumption
+        const livePortalDistance =
+          state.isPortalInitialized && state.portalPosition
+            ? state.portalPosition.distanceTo(APP_SUN_POS)
+            : 0;
+        const effectivePortalDistance =
+          livePortalDistance > 0 ? livePortalDistance : state.lastPlanetDist;
 
-          if (planets) {
-            for (let planetIndex = 0; planetIndex < planets.length; planetIndex++) {
-              const planet = planets[planetIndex];
-              // exclude the sun and Comets so only mission planets appear on the gauge
-              if (!planet.isPlanet) {
-                continue;
-              }
+        // update sun expansion hazard bar via compositor-only scaleX transform
+        if (sunBarRef.current) {
+          const sunExpansionPercent = Math.min(
+            100,
+            Math.max(0, (state.sunRadius / effectivePortalDistance) * 100),
+          );
+          const sunExpansionRatio = sunExpansionPercent / 100;
+          if (
+            Number.isNaN(lastSunScaleRatio) ||
+            Math.abs(sunExpansionRatio - lastSunScaleRatio) >= 0.0005
+          ) {
+            sunBarRef.current.style.transform = `scaleX(${sunExpansionRatio.toFixed(4)})`;
+            lastSunScaleRatio = sunExpansionRatio;
+          }
 
-              const markerElement = document.createElement('div');
-              markerElement.className = 'hud-planet-marker';
-              markerElement.dataset.planetIndex = String(planetIndex);
-              if (planet.color) {
-                markerElement.style.background = planet.color;
-                markerElement.style.boxShadow = `0 0 4px ${planet.color}`;
-              }
+          const sunColor = getSunColor(sunExpansionPercent, sunColorScale);
+          if (sunColor !== lastSunColor) {
+            sunBarRef.current.style.background = sunColor;
+            sunBarRef.current.style.boxShadow = `0 0 10px ${sunColor}`;
+            lastSunColor = sunColor;
+          }
+        }
 
-              planetMarkersRef.current.appendChild(markerElement);
-              planetMarkerEntries.push({
-                planetIndex,
-                element: markerElement,
-                lastLeftPercent: Number.NaN,
-                lastAnnihilated: false,
-              });
+        // update Spaceship position marker via compositor-only translateX transform
+        if (spaceshipMarkerRef.current) {
+          const shouldShowSpaceshipMarker = state.distToSun <= effectivePortalDistance;
+          if (shouldShowSpaceshipMarker) {
+            const spaceshipPercent = Math.min(
+              100,
+              Math.max(0, (state.distToSun / effectivePortalDistance) * 100),
+            );
+            if (
+              Number.isNaN(lastSpaceshipPercent) ||
+              Math.abs(spaceshipPercent - lastSpaceshipPercent) >= 0.05
+            ) {
+              spaceshipMarkerRef.current.style.transform = `translateX(${spaceshipPercent.toFixed(2)}%)`;
+              lastSpaceshipPercent = spaceshipPercent;
             }
           }
-
-          previousPlanetsReference = planets;
-        }
-
-        // sync each marker's horizontal position and annihilation opacity
-        for (let entryIndex = 0; entryIndex < planetMarkerEntries.length; entryIndex++) {
-          const markerEntry = planetMarkerEntries[entryIndex];
-          const planet = planets?.[markerEntry.planetIndex];
-
-          if (!planet || effectivePortalDistance <= 0) {
-            markerEntry.element.style.display = 'none';
-            continue;
-          }
-
-          const planetDistance = planet.position.distanceTo(APP_SUN_POS);
-          const planetPercent = Math.min(
-            100,
-            Math.max(0, (planetDistance / effectivePortalDistance) * 100),
-          );
-          markerEntry.element.style.display = 'block';
-
-          if (
-            Number.isNaN(markerEntry.lastLeftPercent) ||
-            Math.abs(planetPercent - markerEntry.lastLeftPercent) >= 0.05
-          ) {
-            markerEntry.element.style.left = `${planetPercent.toFixed(2)}%`;
-            markerEntry.lastLeftPercent = planetPercent;
-          }
-
-          const isAnnihilated = Boolean(state.annihilatedPlanets?.has(markerEntry.planetIndex));
-          if (isAnnihilated !== markerEntry.lastAnnihilated) {
-            markerEntry.element.classList.toggle('hud-planet-marker--annihilated', isAnnihilated);
-            markerEntry.lastAnnihilated = isAnnihilated;
+          if (shouldShowSpaceshipMarker !== lastSpaceshipVisible) {
+            spaceshipMarkerRef.current.style.display = shouldShowSpaceshipMarker ? 'block' : 'none';
+            lastSpaceshipVisible = shouldShowSpaceshipMarker;
           }
         }
-      }
 
-      // compute velocity ratio and spectrum color once for arc glow and numeric readout
-      const velocityPercent = Math.min(
-        100,
-        Math.max(0, (state.velocity / SOLAR_SYSTEM_VELOCITY_MAX) * 100),
-      );
-      const velocityColor = velocityColorScale(velocityPercent / 100).hex();
+        // update per-planet position markers along the sun expansion gauge
+        if (planetMarkersRef?.current) {
+          const planets = systemRef?.current?.planets ?? null;
 
-      // update SVG semicircle velocity arc dial progress and glow color
-      if (velocityArcRef.current) {
-        const strokeDashoffset = HUD_VELOCITY_ARC_LENGTH * (1 - velocityPercent / 100);
-        velocityArcRef.current.style.strokeDashoffset = `${strokeDashoffset}`;
-        velocityArcRef.current.style.filter = `drop-shadow(0 0 4px ${velocityColor})`;
-      }
+          // rebuild marker DOM nodes only when the level planet array reference changes
+          if (planets !== previousPlanetsReference) {
+            planetMarkersRef.current.replaceChildren();
+            planetMarkerEntries = [];
 
-      // update numeric velocity readout centered inside the arc dial
-      if (velocityTextRef.current) {
-        velocityTextRef.current.textContent = Math.round(state.velocity).toString();
-        velocityTextRef.current.style.color = velocityColor;
-        velocityTextRef.current.style.textShadow = `0 0 8px ${velocityColor}`;
-      }
+            if (planets) {
+              for (let planetIndex = 0; planetIndex < planets.length; planetIndex++) {
+                const planet = planets[planetIndex];
+                // exclude the sun and Comets so only mission planets appear on the gauge
+                if (!planet.isPlanet) {
+                  continue;
+                }
 
-      // fade the top cockpit bar smoothly when the Spaceship approaches its bounds
-      if (cockpitBarRef?.current) {
-        // re-measure once if the element initially mounted with zero dimensions
-        if (!cachedCockpitRect || cachedCockpitRect.width === 0 || cachedCockpitRect.height === 0) {
-          measureCockpitBarRect();
+                const markerElement = document.createElement('div');
+                markerElement.className = 'hud-planet-marker';
+                markerElement.dataset.planetIndex = String(planetIndex);
+                if (planet.color) {
+                  markerElement.style.setProperty('--marker-color', planet.color);
+                }
+
+                planetMarkersRef.current.appendChild(markerElement);
+                planetMarkerEntries.push({
+                  planetIndex,
+                  element: markerElement,
+                  lastLeftPercent: Number.NaN,
+                  lastAnnihilated: false,
+                });
+              }
+            }
+
+            previousPlanetsReference = planets;
+          }
+
+          // sync each marker's horizontal position and annihilation opacity
+          for (let entryIndex = 0; entryIndex < planetMarkerEntries.length; entryIndex++) {
+            const markerEntry = planetMarkerEntries[entryIndex];
+            const planet = planets?.[markerEntry.planetIndex];
+
+            if (!planet || effectivePortalDistance <= 0) {
+              markerEntry.element.style.display = 'none';
+              continue;
+            }
+
+            const planetDistance = planet.position.distanceTo(APP_SUN_POS);
+            const planetPercent = Math.min(
+              100,
+              Math.max(0, (planetDistance / effectivePortalDistance) * 100),
+            );
+            markerEntry.element.style.display = 'block';
+
+            if (
+              Number.isNaN(markerEntry.lastLeftPercent) ||
+              Math.abs(planetPercent - markerEntry.lastLeftPercent) >= 0.05
+            ) {
+              markerEntry.element.style.transform = `translateX(${planetPercent.toFixed(2)}%)`;
+              markerEntry.lastLeftPercent = planetPercent;
+            }
+
+            const isAnnihilated = Boolean(state.annihilatedPlanets?.has(markerEntry.planetIndex));
+            if (isAnnihilated !== markerEntry.lastAnnihilated) {
+              markerEntry.element.classList.toggle('hud-planet-marker--annihilated', isAnnihilated);
+              markerEntry.lastAnnihilated = isAnnihilated;
+            }
+          }
         }
-        const targetOpacity = computeCockpitBarOpacity(
-          spaceshipScreenPositionRef?.current,
-          cachedCockpitRect,
-          window.innerWidth,
-          window.innerHeight,
+
+        // compute velocity ratio and spectrum color once for arc glow and numeric readout
+        const velocityPercent = Math.min(
+          100,
+          Math.max(0, (state.velocity / SOLAR_SYSTEM_VELOCITY_MAX) * 100),
         );
-        if (
-          Math.abs(targetOpacity - lastCockpitOpacity) > 0.001 ||
-          (targetOpacity === 1 && lastCockpitOpacity !== 1)
-        ) {
-          cockpitBarRef.current.style.opacity =
-            targetOpacity === 1 ? '1' : targetOpacity.toFixed(3);
-          lastCockpitOpacity = targetOpacity;
+        const velocityColor = velocityColorScale(velocityPercent / 100).hex();
+
+        // update SVG semicircle velocity arc dial progress and glow color only when changed
+        if (velocityArcRef.current) {
+          const strokeDashoffset = HUD_VELOCITY_ARC_LENGTH * (1 - velocityPercent / 100);
+          if (
+            Number.isNaN(lastStrokeDashoffset) ||
+            Math.abs(strokeDashoffset - lastStrokeDashoffset) >= 0.05
+          ) {
+            velocityArcRef.current.style.strokeDashoffset = `${strokeDashoffset}`;
+            lastStrokeDashoffset = strokeDashoffset;
+          }
+          if (velocityColor !== lastVelocityColor) {
+            velocityArcRef.current.style.filter = `drop-shadow(0 0 4px ${velocityColor})`;
+          }
+        }
+
+        // update numeric velocity readout centered inside the arc dial only when changed
+        if (velocityTextRef.current) {
+          const nextVelocityText = Math.round(state.velocity).toString();
+          if (nextVelocityText !== lastVelocityText) {
+            velocityTextRef.current.textContent = nextVelocityText;
+            lastVelocityText = nextVelocityText;
+          }
+          if (velocityColor !== lastVelocityColor) {
+            velocityTextRef.current.style.color = velocityColor;
+            velocityTextRef.current.style.textShadow = `0 0 8px ${velocityColor}`;
+          }
+        }
+        lastVelocityColor = velocityColor;
+
+        // fade the top cockpit bar smoothly when the Spaceship approaches its bounds
+        if (cockpitBarRef?.current) {
+          // re-measure once if the element initially mounted with zero dimensions
+          if (
+            !cachedCockpitRect ||
+            cachedCockpitRect.width === 0 ||
+            cachedCockpitRect.height === 0
+          ) {
+            measureCockpitBarRect();
+          }
+          const targetOpacity = computeCockpitBarOpacity(
+            spaceshipScreenPositionRef?.current,
+            cachedCockpitRect,
+            cachedViewportWidth,
+            cachedViewportHeight,
+          );
+          if (
+            Math.abs(targetOpacity - lastCockpitOpacity) > 0.001 ||
+            (targetOpacity === 1 && lastCockpitOpacity !== 1)
+          ) {
+            cockpitBarRef.current.style.opacity =
+              targetOpacity === 1 ? '1' : targetOpacity.toFixed(3);
+            lastCockpitOpacity = targetOpacity;
+          }
         }
       }
 

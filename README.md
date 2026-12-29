@@ -31,22 +31,23 @@ Every mission is a high-stakes balance of energy management and precision flight
 
 Slingularity uses a single continuous physics engine controlled by difficulty presets. High scores are tracked independently for each preset.
 
--   **Easy (Arcade, default):** Guided flight with gentle Atmosphere funneling, full speed-preserving orbit stabilization, steep-entry core avoidance, larger Atmospheres, reduced sun gravity, slower sun growth, and gentler energy depletion.
--   **Normal (Hybrid):** Balanced flight combining natural Newtonian momentum with light Atmosphere funneling, moderate orbit stabilization, light core avoidance, and baseline pacing multipliers.
--   **Hard (Pure Newtonian):** Unassisted gravitational slingshots with zero outer funnel, zero orbit stabilization, and zero core avoidance. Fast trajectories can naturally slingshot through and exit Atmospheres. Features stronger planet/sun gravity, faster sun growth, steeper energy depletion, and tighter Atmospheres.
--   **Custom:** Automatically selected whenever any of the 14 **Physics Tuning** or **Pacing Multipliers** sliders are adjusted inside Settings (collapsed by default). Physics changes apply immediately mid-run; solar-system layout changes apply on restart or next level.
+-   **Easy (Arcade, default):** Guided flight with gentle Atmosphere funneling, stabilized orbits, larger Atmospheres, and a slower sun.
+-   **Normal (Hybrid):** Natural Newtonian momentum with light funneling and stabilization.
+-   **Hard (Pure Newtonian):** Unassisted slingshots, stronger gravity, a faster sun, and steeper energy depletion. Fast trajectories can exit Atmospheres.
+-   **Custom:** Selected automatically when any of the 14 Physics Tuning or Pacing Multiplier sliders in Settings is adjusted.
+
+Exact behavior of each preset is defined in [docs/requirements.md](docs/requirements.md).
 
 ## Procedural Music
 
 The game features an immersive, generative soundtrack powered by **Strudel.js** that reacts in real-time to your flight:
 
--   **Reactive Tempo:** The music's BPM scales dynamically with your Spaceship's velocity—the faster you fly, the more intense the rhythm becomes.
--   **Dynamic Harmonics:** The musical scale shifts based on your performance. While the base exploration uses a mysterious C-minor scale, successful orbits and planet skips trigger harmonic shifts to Eb-major and G-major respectively.
--   **In-Game Event Cues:**
-    -   **Orbiting:** Capturing a planet's gravity adds bright, celebratory layers to the soundscape.
-    -   **Planet Skipping:** Passing by planets without capturing them triggers unique melodic runs that celebrate your aggressive trajectory.
-    -   **Victory:** Reaching the portal resolves the soundtrack into a triumphant C-major chord progression.
--   **Generative Textures:** Using Perlin noise and algorithmic sequencing, the melody evolves over time, ensuring a unique audio experience for every mission.
+-   **Reactive Tempo:** BPM scales with your Spaceship's velocity, so faster flight means a more intense rhythm.
+-   **Dynamic Harmonics:** Exploration uses a mysterious C-minor scale on Normal. Successful orbits and planet skips shift it to Eb-major and G-major, and reaching the portal resolves into C-major.
+-   **Event Cues:** Orbit captures add bright celebratory layers, and planet skips trigger melodic runs.
+-   **Generative Textures:** Perlin noise and algorithmic sequencing keep the melody evolving, so every mission sounds different.
+
+Per-preset music details are defined in [docs/requirements.md](docs/requirements.md).
 
 ## Getting Started
 
@@ -82,7 +83,7 @@ The following scripts are available in the project:
 
 -   `npm run dev`: Starts the Vite development server.
 -   `npm run build`: Compiles the project into highly optimized static assets in the `dist/` directory.
--   `npm test`: Executes the test suite using Vitest.
+-   `npm test`: Executes the test suite using Vitest in watch mode (use `npx vitest run` for a one-off run).
 -   `npm run coverage`: Runs tests and generates a code coverage report.
 -   `npm run lint`: Runs Biome to check linting and formatting across the codebase.
 -   `npm run format`: Runs Biome to automatically format files and apply safe fixes.

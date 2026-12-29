@@ -52,11 +52,22 @@ describe('useSpaceshipSimulation', () => {
       crashedIntoPlanetRef: mockCrashedIntoPlanetRef as { current: boolean },
     });
 
+    const mockBoostIntensityRef = { current: 0 };
+    const mockBoostEventCounterRef = { current: 0 };
+    const mockBoostPlumesGroupRef = { current: null };
+    const mockBoostPlumeOuterMaterialRef = { current: null };
+    const mockBoostPlumeInnerMaterialRef = { current: null };
+
     vi.mocked(useSpaceshipEffects).mockReturnValue({
       shockwaveRef: mockShockwaveRef as { current: Mesh | null },
       spaceshipMeshRef: mockSpaceshipMeshRef as { current: Mesh | null },
       trailRef: mockTrailRef as unknown as React.RefObject<Group>,
       laserPoints: mockLaserPoints as unknown as [Vector3, Vector3] | null,
+      boostIntensityRef: mockBoostIntensityRef,
+      boostEventCounterRef: mockBoostEventCounterRef,
+      boostPlumesGroupRef: mockBoostPlumesGroupRef,
+      boostPlumeOuterMaterialRef: mockBoostPlumeOuterMaterialRef,
+      boostPlumeInnerMaterialRef: mockBoostPlumeInnerMaterialRef,
     });
 
     const props = {

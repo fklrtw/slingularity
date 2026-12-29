@@ -18,11 +18,13 @@ import {
 import { APP_SUN_POS } from '../app.config';
 import {
   buildSolarSystemInstanceBuffers,
+  computeInstancedPoolCapacity,
   useSolarSystemEffects,
 } from '../hooks/use-solar-system-effects';
 import { useThemeColors } from '../hooks/use-theme-colors';
 import type { DemoPlayerPlan } from '../physics/demo-player';
 import type { DemoDebugLog } from '../physics/demo-player-debug';
+import type { OrbitalDebrisPool } from '../physics/orbital-debris-physics';
 import { useGameStore } from '../store';
 import type { EmitAnnihilationDebrisFn } from './annihilation-debris';
 import { CometTail } from './comet-tail';
@@ -40,6 +42,35 @@ import {
 import { PLANETS_ATMOSPHERE_GLOW_INTENSITY, PLANETS_RING_OPACITY } from './planet.config';
 import { SHOCKWAVE_CONE_EDGE_SOFTNESS } from './shockwave.config';
 import { SOLAR_SYSTEM_ANNIHILATOR_POOL_SIZE } from './solar-system.config';
+
+/**
+ * Mutable non-reactive container holding per-tick sun growth and Spaceship telemetry
+ *
+ * Physics ticks write into this object with zero heap allocations and flush to the Zustand
+ * store at a throttled cadence (~15 Hz) or immediately on game-rule transitions.
+ */
+export interface HighFrequencyTelemetry {
+  /** authoritative sun radius updated on every fixed physics tick */
+  sunRadius: number;
+  /** sun radius captured right before the most recent fixed physics tick for render interpolation */
+  previousSunRadius?: number;
+  /** whether the sun radius or lifecycle transition flags changed since the last store sync */
+  hasPendingSunUpdate: boolean;
+  /** whether the sun reached its supernova boundary since the last store sync */
+  reachedSupernovaBoundary: boolean;
+  /** whether a collapsing sun reached its collapse target radius since the last store sync */
+  reachedCollapseTarget: boolean;
+  /** latest world speed of the Spaceship */
+  velocity: number;
+  /** latest distance from the Spaceship to the sun center */
+  distToSun: number;
+  /** accumulated Spaceship travel distance since the last store sync */
+  pendingDistanceDelta: number;
+  /** accumulated physics delta time since the last telemetry store sync */
+  pendingTelemetryDt: number;
+  /** whether Spaceship telemetry has been updated since the last store sync */
+  hasPendingTelemetry: boolean;
+}
 
 /**
  * Synchronized container for system-wide data used across physics and rendering
@@ -77,10 +108,18 @@ export interface SystemRefData {
   previousPlanetPositions?: Vector3[];
   /** Portal world position captured right before each fixed physics tick */
   previousPortalPosition?: Vector3;
+  /** Non-reactive holder batching per-tick sun growth and Spaceship telemetry */
+  highFrequencyTelemetry?: HighFrequencyTelemetry;
   /** Lockstep single-tick Spaceship physics callback registered by `useSpaceshipPhysics` */
   stepSpaceshipPhysics?: ((fixedDt: number) => void) | null;
   /** Pre-tick hook registered by `useDemoPlayer` to trigger exact integer-tick releases */
   onBeforePhysicsTick?: ((nextTick: number) => void) | null;
+  /** Impact energy multiplier scaling Spaceship Annihilation debris speed after a collision */
+  spaceshipImpactDebrisSpeedScale?: number;
+  /** Effective direction and speed derived from pre-collision velocity and impact energy for Spaceship cone visuals */
+  spaceshipImpactConeVelocity?: Vector3;
+  /** Pre-allocated pool of persistent orbiting debris chunks spawned by Comet–Planet collisions */
+  orbitalDebris?: OrbitalDebrisPool;
 }
 
 interface SolarSystemProps {
@@ -119,8 +158,67 @@ export function SolarSystem({ systemData, systemRef }: SolarSystemProps) {
     [systemData, resetCounter],
   );
 
-  // pre-allocate slot lookup tables and per-instance attribute buffers once per level
-  const instanceBuffers = useMemo(() => buildSolarSystemInstanceBuffers(planets), [planets]);
+  const poolCapacitiesRef = useRef({
+    planetCapacity: 64,
+    cometCapacity: 16,
+    ringCapacity: 64,
+    bandCapacity: 64,
+  });
+
+  // grow pool capacities only when a level exceeds the previous high-water mark
+  const poolCapacities = useMemo(() => {
+    let requiredPlanets = 0;
+    let requiredComets = 0;
+    let requiredRings = 0;
+    let requiredBands = 0;
+    for (let bodyIndex = 0; bodyIndex < planets.length; bodyIndex++) {
+      const body = planets[bodyIndex];
+      if (body.isSun) {
+        continue;
+      }
+      if (body.isComet) {
+        requiredComets++;
+      } else {
+        requiredPlanets++;
+      }
+      if (body.hasRings) {
+        requiredRings++;
+      }
+      requiredBands++;
+    }
+
+    const previous = poolCapacitiesRef.current;
+    const nextPlanetCapacity = computeInstancedPoolCapacity(
+      requiredPlanets,
+      previous.planetCapacity,
+    );
+    const nextCometCapacity = computeInstancedPoolCapacity(requiredComets, previous.cometCapacity);
+    const nextRingCapacity = computeInstancedPoolCapacity(requiredRings, previous.ringCapacity);
+    const nextBandCapacity = computeInstancedPoolCapacity(requiredBands, previous.bandCapacity);
+
+    if (
+      nextPlanetCapacity !== previous.planetCapacity ||
+      nextCometCapacity !== previous.cometCapacity ||
+      nextRingCapacity !== previous.ringCapacity ||
+      nextBandCapacity !== previous.bandCapacity
+    ) {
+      poolCapacitiesRef.current = {
+        planetCapacity: nextPlanetCapacity,
+        cometCapacity: nextCometCapacity,
+        ringCapacity: nextRingCapacity,
+        bandCapacity: nextBandCapacity,
+      };
+    }
+
+    return poolCapacitiesRef.current;
+  }, [planets]);
+
+  // allocate shared InstancedBufferAttributes once per capacity tier and reuse across resets
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reuse GPU buffers until pool capacity grows
+  const instanceBuffers = useMemo(
+    () => buildSolarSystemInstanceBuffers(planets, poolCapacities),
+    [poolCapacities],
+  );
 
   const segments = detailLevel === 'high' ? 32 : detailLevel === 'medium' ? 24 : 16;
   const cometDetail = detailLevel === 'high' ? 1 : 0;
@@ -202,7 +300,6 @@ export function SolarSystem({ systemData, systemRef }: SolarSystemProps) {
           blending: AdditiveBlending,
           depthWrite: false,
           opacity: 0.5,
-          visible: false,
           toneMapped: false,
         }),
       };
@@ -237,7 +334,6 @@ export function SolarSystem({ systemData, systemRef }: SolarSystemProps) {
           blending: AdditiveBlending,
           depthWrite: false,
           opacity: 0.5,
-          visible: false,
           toneMapped: false,
         }),
       };
@@ -350,50 +446,51 @@ export function SolarSystem({ systemData, systemRef }: SolarSystemProps) {
     instanceBuffers,
   });
 
+  const hasPlanets = useMemo(() => planets.some((body) => !body.isSun && !body.isComet), [planets]);
+  const hasComets = useMemo(() => planets.some((body) => !body.isSun && body.isComet), [planets]);
+  const hasRings = useMemo(() => planets.some((body) => !body.isSun && body.hasRings), [planets]);
+  const hasBands = useMemo(() => planets.some((body) => !body.isSun), [planets]);
+
   return (
     <group>
-      {instanceBuffers.planetCount > 0 && (
-        <instancedMesh
-          key={`planets-${resetCounter}-${instanceBuffers.planetCount}-${shaderQuality}-${detailLevel}`}
-          ref={planetInstancedRef}
-          name="planets-instanced"
-          args={[geometries.planetGeometry, materialPool.planet, instanceBuffers.planetCount]}
-          frustumCulled={false}
-          castShadow
-          receiveShadow
-        />
-      )}
-      {instanceBuffers.cometCount > 0 && (
-        <instancedMesh
-          key={`comets-${resetCounter}-${instanceBuffers.cometCount}-${shaderQuality}-${detailLevel}`}
-          ref={cometInstancedRef}
-          name="comets-instanced"
-          args={[geometries.cometGeometry, materialPool.planet, instanceBuffers.cometCount]}
-          frustumCulled={false}
-          castShadow
-          receiveShadow
-        />
-      )}
-      {instanceBuffers.ringCount > 0 && (
-        <instancedMesh
-          key={`rings-${resetCounter}-${instanceBuffers.ringCount}-${shaderQuality}-${detailLevel}`}
-          ref={ringInstancedRef}
-          name="rings-instanced"
-          args={[geometries.ringGeometry, materialPool.ring, instanceBuffers.ringCount]}
-          frustumCulled={false}
-          receiveShadow
-        />
-      )}
-      {instanceBuffers.bandCount > 0 && (
-        <instancedMesh
-          key={`bands-${resetCounter}-${instanceBuffers.bandCount}-${shaderQuality}-${detailLevel}`}
-          ref={bandInstancedRef}
-          name="bands-instanced"
-          args={[geometries.bandGeometry, materialPool.band, instanceBuffers.bandCount]}
-          frustumCulled={false}
-          receiveShadow
-        />
-      )}
+      <instancedMesh
+        key={`planets-${poolCapacities.planetCapacity}-${shaderQuality}-${detailLevel}`}
+        ref={planetInstancedRef}
+        name="planets-instanced"
+        visible={hasPlanets}
+        args={[geometries.planetGeometry, materialPool.planet, poolCapacities.planetCapacity]}
+        frustumCulled={false}
+        castShadow
+        receiveShadow
+      />
+      <instancedMesh
+        key={`comets-${poolCapacities.cometCapacity}-${shaderQuality}-${detailLevel}`}
+        ref={cometInstancedRef}
+        name="comets-instanced"
+        visible={hasComets}
+        args={[geometries.cometGeometry, materialPool.planet, poolCapacities.cometCapacity]}
+        frustumCulled={false}
+        castShadow
+        receiveShadow
+      />
+      <instancedMesh
+        key={`rings-${poolCapacities.ringCapacity}-${shaderQuality}-${detailLevel}`}
+        ref={ringInstancedRef}
+        name="rings-instanced"
+        visible={hasRings}
+        args={[geometries.ringGeometry, materialPool.ring, poolCapacities.ringCapacity]}
+        frustumCulled={false}
+        receiveShadow
+      />
+      <instancedMesh
+        key={`bands-${poolCapacities.bandCapacity}-${shaderQuality}-${detailLevel}`}
+        ref={bandInstancedRef}
+        name="bands-instanced"
+        visible={hasBands}
+        args={[geometries.bandGeometry, materialPool.band, poolCapacities.bandCapacity]}
+        frustumCulled={false}
+        receiveShadow
+      />
       {ANNIHILATOR_POOL_INDICES.map((poolIndex) => (
         <mesh
           key={`annihilator-${poolIndex}`}
@@ -403,6 +500,7 @@ export function SolarSystem({ systemData, systemRef }: SolarSystemProps) {
           geometry={annihilatorGeometry}
           visible={false}
           material={annihilatorPoolMaterials[poolIndex]}
+          renderOrder={1}
         />
       ))}
       {planets.map(

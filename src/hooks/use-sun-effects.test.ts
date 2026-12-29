@@ -172,4 +172,64 @@ describe('useSunEffects', () => {
       mockGetState.mockImplementation(previousImplementation);
     }
   });
+
+  it('interpolates previousSunRadius to sunRadius from highFrequencyTelemetry while store.sunRadius is stale', () => {
+    const lightRef = { current: { color: new Color() } } as React.RefObject<PointLight>;
+    const coreRef = {
+      current: {
+        scale: new Vector3(),
+        material: new ShaderMaterial({
+          uniforms: { uColor: { value: new Color() }, time: { value: 0 } },
+        }),
+      },
+    } as unknown as React.RefObject<Mesh>;
+    const glowLayer = {
+      scale: new Vector3(),
+      material: new ShaderMaterial({
+        uniforms: { uColor: { value: new Color() }, time: { value: 0 } },
+      }),
+    } as unknown as Mesh;
+    const glowRefs = { current: [glowLayer] } as React.RefObject<(Mesh | null)[]>;
+
+    const systemRef = {
+      current: {
+        planets: [],
+        portalDist: 500,
+        portalPosition: new Vector3(500, 0, 0),
+        shipParams: { pos: new Vector3(), vel: new Vector3(), dir: 1 },
+        counter: 0,
+        isFixedTimestepDriven: true,
+        physicsAlpha: 0.5,
+        highFrequencyTelemetry: {
+          sunRadius: 24,
+          previousSunRadius: 20,
+          hasPendingSunUpdate: true,
+          reachedSupernovaBoundary: false,
+          reachedCollapseTarget: false,
+          velocity: 0,
+          distToSun: 0,
+          pendingDistanceDelta: 0,
+          pendingTelemetryDt: 0,
+          hasPendingTelemetry: false,
+        },
+      },
+    };
+
+    renderHook(() =>
+      useSunEffects({
+        lightRef,
+        coreRef,
+        glowRefs,
+        sunColorScale: mockScale,
+        systemRef,
+      }),
+    );
+
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    frameCallback({} as unknown as FiberType.RootState, 0.016);
+
+    // store.sunRadius is still 10, while lerp(20, 24, 0.5) === 22
+    expect(coreRef.current?.scale.x).toBe(22);
+    expect(glowLayer.scale.x).toBe(22 * (SUN_GLOW_LAYERS[0].size / SUN_CORE_SIZE));
+  });
 });

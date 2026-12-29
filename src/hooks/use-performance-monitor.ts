@@ -104,13 +104,12 @@ export function getPerformanceMonitorThresholds(
 }
 
 /**
- * Computes the next single-setting auto-performance downgrade step using a two-phase ladder
+ * Computes the next single-setting auto-performance downgrade step ordered by frame-time impact
  *
- * Phase 1 steps high-refresh native rendering down to 60 FPS (when the display is faster
- * than 60 Hz) and then steps every tiered graphics setting down one level from high/advanced
- * to medium/basic before any setting is moved to low or off. Phase 2 then steps remaining
- * settings from medium/basic (plus post-processing and spaceship detail) down to low/off one
- * at a time, with a 30 FPS cap as the final fallback. Audio settings are never modified.
+ * Disables or steps down the most expensive GPU/CPU features first: native high-refresh
+ * (>60 Hz -> 60 FPS), Post-Processing (multisample EffectComposer + Bloom), Shadows
+ * (6-face point-light shadow cubemap), Resolution Scale, Antialiasing, Shaders, Detail Level,
+ * Spaceship Detail, and finally a 30 FPS cap fallback. Audio settings are never modified.
  * @param settings - Current game settings snapshot
  * @param detectedNativeRefreshRate - Probed native display refresh rate in hertz
  */
@@ -118,7 +117,7 @@ export function getNextAutoPerformanceDowngrade(
   settings: GameState['settings'],
   detectedNativeRefreshRate: number = PERFORMANCE_MONITOR_DEFAULT_TARGET_FPS,
 ): AutoPerformanceDowngradeStep | null {
-  // phase 1: drop native high-refresh rendering to 60 FPS first on >60 Hz displays
+  // drop native high-refresh rendering to 60 FPS first on >60 Hz displays
   if (
     settings.frameRateLimit === 'native' &&
     detectedNativeRefreshRate > PERFORMANCE_MONITOR_DEFAULT_TARGET_FPS
@@ -126,9 +125,23 @@ export function getNextAutoPerformanceDowngrade(
     return { patch: { frameRateLimit: 60 }, label: 'Frame Rate -> 60 FPS' };
   }
 
-  // phase 1: step down high/advanced settings to medium/basic one setting at a time
+  // disable the highest-cost rendering passes first (Bloom/EffectComposer and shadow cubemap)
+  if (settings.postProcessing) {
+    return { patch: { postProcessing: false }, label: 'Post-Processing -> Off' };
+  }
   if (settings.shadows === 'advanced') {
     return { patch: { shadows: 'basic' }, label: 'Shadows -> Medium' };
+  }
+  if (settings.shadows === 'basic') {
+    return { patch: { shadows: 'off' }, label: 'Shadows -> Off' };
+  }
+
+  // step down fill-rate and fragment cost from high/advanced to medium/basic
+  if (settings.resolutionScale === 'high') {
+    return { patch: { resolutionScale: 'medium' }, label: 'Resolution Scale -> Medium' };
+  }
+  if (settings.antialiasing === 'high') {
+    return { patch: { antialiasing: 'medium' }, label: 'Antialiasing -> Medium' };
   }
   if (settings.shaders === 'advanced') {
     return { patch: { shaders: 'basic' }, label: 'Shaders -> Basic' };
@@ -136,31 +149,19 @@ export function getNextAutoPerformanceDowngrade(
   if (settings.detailLevel === 'high') {
     return { patch: { detailLevel: 'medium' }, label: 'Detail Level -> Medium' };
   }
-  if (settings.resolutionScale === 'high') {
-    return { patch: { resolutionScale: 'medium' }, label: 'Resolution Scale -> Medium' };
-  }
-  if (settings.antialiasing === 'high') {
-    return { patch: { antialiasing: 'medium' }, label: 'Antialiasing -> Medium' };
-  }
 
-  // phase 2: step down medium/basic settings and toggles to low/off one setting at a time
-  if (settings.postProcessing) {
-    return { patch: { postProcessing: false }, label: 'Post-Processing -> Off' };
+  // step down remaining settings from medium/basic to low/off
+  if (settings.resolutionScale === 'medium') {
+    return { patch: { resolutionScale: 'low' }, label: 'Resolution Scale -> Low' };
   }
-  if (settings.shadows === 'basic') {
-    return { patch: { shadows: 'off' }, label: 'Shadows -> Off' };
+  if (settings.antialiasing === 'medium') {
+    return { patch: { antialiasing: 'low' }, label: 'Antialiasing -> Low' };
   }
   if (settings.shaders === 'basic') {
     return { patch: { shaders: 'off' }, label: 'Shaders -> Off' };
   }
   if (settings.detailLevel === 'medium') {
     return { patch: { detailLevel: 'low' }, label: 'Detail Level -> Low' };
-  }
-  if (settings.resolutionScale === 'medium') {
-    return { patch: { resolutionScale: 'low' }, label: 'Resolution Scale -> Low' };
-  }
-  if (settings.antialiasing === 'medium') {
-    return { patch: { antialiasing: 'low' }, label: 'Antialiasing -> Low' };
   }
   if (settings.spaceshipDetail === 'high') {
     return { patch: { spaceshipDetail: 'low' }, label: 'Spaceship Detail -> Low' };
@@ -286,6 +287,9 @@ export function usePerformanceMonitor() {
     const state = useGameStore.getState();
     const { settings, updateSettings } = state;
     const isPausedForNonGameplay =
+      !state.gameStarted ||
+      state.levelFinished ||
+      state.gameOver ||
       state.isLoadingLevel ||
       state.settingsMenuOpen ||
       state.privacyMenuOpen ||

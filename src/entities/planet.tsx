@@ -63,6 +63,12 @@ export interface CelestialBodyData {
   initialRotation?: number;
   /** independent orientation for the cel-shading light in radians */
   lightOrientation?: number;
+  /** impact energy multiplier scaling Annihilation debris speed after a collision */
+  impactDebrisSpeedScale?: number;
+  /** effective direction and speed derived from pre-collision velocity and impact energy for cone visuals */
+  impactConeVelocity?: Vector3;
+  /** true when Annihilated by a direct physical collision rather than a laser */
+  isCollisionAnnihilation?: boolean;
 }
 
 /**

@@ -7,7 +7,7 @@ import {
   BACKGROUND_RENDER_ORDER_NEBULAE,
 } from '../../components/environment/background.config';
 import { type GameState, useGameStore } from '../../store';
-import { generateNoiseTexture, getNebulaOpacity, Nebulae } from './nebulae';
+import { generateNoiseTexture, getCachedNoiseTexture, getNebulaOpacity, Nebulae } from './nebulae';
 
 vi.mock('../../store', () => ({
   useGameStore: Object.assign(vi.fn(), {
@@ -105,12 +105,16 @@ describe('Nebulae Component', () => {
     }
   });
 
-  it('should dispose the generated DataTexture on unmount', () => {
+  it('should reuse the cached DataTexture across resetCounter changes without disposing on unmount', () => {
+    const firstTexture = getCachedNoiseTexture(16);
+    const secondTexture = getCachedNoiseTexture(16);
+    expect(secondTexture).toBe(firstTexture);
+
     const disposeSpy = vi.spyOn(DataTexture.prototype, 'dispose');
     const { unmount } = render(<Nebulae />);
 
     unmount();
-    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(disposeSpy).not.toHaveBeenCalled();
     disposeSpy.mockRestore();
   });
 });

@@ -10,11 +10,9 @@ import {
   TEXT_HUD_DEBUG_COPY_DEMO_LOG,
   TEXT_HUD_DEBUG_COPY_STATS,
   TEXT_HUD_DEBUG_LEVEL_APPLY,
-  TEXT_HUD_DIFFICULTY,
   TEXT_HUD_DISTANCE,
   TEXT_HUD_LEVEL,
   TEXT_HUD_SCORE,
-  TEXT_HUD_SUN_EXPANSION,
   TEXT_HUD_VELOCITY,
   TEXT_RESTART_HINT,
   TEXT_RETURN_TO_START_HINT,
@@ -93,37 +91,21 @@ describe('Hud component', () => {
     expect(screen.getByText(TEXT_HUD_SCORE, { exact: false })).toBeTruthy();
   });
 
-  it('should show clickable DEMO badge when Demo Player is enabled', () => {
-    const updateDemoPlayerSettings = vi.fn();
-    const resetGame = vi.fn();
-    const state = {
-      ...defaultState,
-      updateDemoPlayerSettings,
-      resetGame,
-      settings: {
-        ...defaultState.settings,
-        demoPlayer: { ...defaultState.settings.demoPlayer, enabled: true },
-      },
-    } as unknown as GameState;
-    vi.mocked(useGameStore).mockImplementation((selector: (currentState: GameState) => unknown) =>
-      selector(state),
-    );
-    vi.mocked(useGameStore.getState).mockReturnValue(state);
-
-    render(<Hud systemRef={mockSystemRef} />);
-    const demoBadge = screen.getByRole('button', { name: /demo/i });
-    fireEvent.click(demoBadge);
-    expect(updateDemoPlayerSettings).toHaveBeenCalledWith({ enabled: false });
-    expect(resetGame).toHaveBeenCalledWith(false);
-  });
-
   it('should render cockpit telemetry instruments and difficulty label', () => {
-    render(<Hud systemRef={mockSystemRef} />);
-    expect(screen.getByText(TEXT_HUD_DIFFICULTY, { exact: false })).toBeTruthy();
+    const { container } = render(<Hud systemRef={mockSystemRef} />);
+    expect(screen.queryByText(/difficulty/i)).toBeNull();
     expect(screen.getByText('Normal')).toBeTruthy();
     expect(screen.getByText(TEXT_HUD_VELOCITY, { exact: false })).toBeTruthy();
+    expect(container.querySelector('.hud-velocity-dial')?.textContent).not.toContain(
+      TEXT_HUD_VELOCITY,
+    );
+    expect(container.querySelector('.hud-velocity-bay > .hud-velocity-label')?.textContent).toBe(
+      TEXT_HUD_VELOCITY,
+    );
     expect(screen.getByText(TEXT_HUD_DISTANCE, { exact: false })).toBeTruthy();
-    expect(screen.getByText(TEXT_HUD_SUN_EXPANSION, { exact: false })).toBeTruthy();
+    expect(container.querySelector('.hud-sun-gauge-track')).toBeTruthy();
+    expect(container.querySelector('.hud-sun-gauge-ticks')).toBeNull();
+    expect(screen.queryByText(/sun expansion/i)).toBeNull();
   });
 
   it('should organize cockpit telemetry into exactly four instrument bays', () => {
@@ -131,23 +113,31 @@ describe('Hud component', () => {
     const instrumentBays = container.querySelectorAll('.hud-cockpit-bar .hud-instrument-bay');
     expect(instrumentBays.length).toBe(4);
 
-    // bay 1: level, planets, and difficulty
+    // bay 1: level, planets, and centered difficulty without the "Difficulty" prefix
     expect(instrumentBays[0]?.textContent).toContain(TEXT_HUD_LEVEL);
     expect(instrumentBays[0]?.textContent).toContain('Planets');
-    expect(instrumentBays[0]?.textContent).toContain(TEXT_HUD_DIFFICULTY);
+    expect(instrumentBays[0]?.textContent).toContain('Normal');
+    expect(instrumentBays[0]?.textContent).not.toContain('Difficulty');
 
     // bay 2: score and distance
     expect(instrumentBays[1]?.textContent).toContain(TEXT_HUD_SCORE);
     expect(instrumentBays[1]?.textContent).toContain(TEXT_HUD_DISTANCE);
 
-    // bay 3: velocity
-    expect(instrumentBays[2]?.textContent).toContain(TEXT_HUD_VELOCITY);
+    // bay 3: velocity arc with label centered below the dial
+    expect(instrumentBays[2]?.querySelector('.hud-velocity-dial')?.textContent).not.toContain(
+      TEXT_HUD_VELOCITY,
+    );
+    expect(instrumentBays[2]?.querySelector('.hud-velocity-label')?.textContent).toBe(
+      TEXT_HUD_VELOCITY,
+    );
 
-    // bay 4: sun expansion
-    expect(instrumentBays[3]?.textContent).toContain(TEXT_HUD_SUN_EXPANSION);
+    // bay 4: sun expansion gauge without label or tick lines
+    expect(instrumentBays[3]?.querySelector('.hud-sun-gauge-track')).toBeTruthy();
+    expect(instrumentBays[3]?.querySelector('.hud-sun-gauge-ticks')).toBeNull();
+    expect(instrumentBays[3]?.textContent).toBe('');
   });
 
-  it('should place the Demo badge outside the cockpit bar and above the disclaimer', () => {
+  it('should not render the Demo badge in the HUD when Demo Mode is active (moved to 3D background watermark)', () => {
     const state = {
       ...defaultState,
       settings: {
@@ -161,20 +151,7 @@ describe('Hud component', () => {
     vi.mocked(useGameStore.getState).mockReturnValue(state);
 
     const { container } = render(<Hud systemRef={mockSystemRef} />);
-    expect(container.querySelector('.hud-cockpit-bar .hud-demo-badge')).toBeNull();
-
-    const bottomRightContainer = container.querySelector('.hud-bottom-right');
-    const demoBadge = bottomRightContainer?.querySelector('.hud-demo-badge');
-    const disclaimer = bottomRightContainer?.querySelector('.hud-disclaimer');
-    expect(demoBadge).toBeTruthy();
-    expect(disclaimer).toBeTruthy();
-    expect(
-      Boolean(
-        demoBadge &&
-          disclaimer &&
-          demoBadge.compareDocumentPosition(disclaimer) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
+    expect(container.querySelector('.hud-demo-badge')).toBeNull();
   });
 
   it('should stack bottom-left action buttons with home, settings, and restart at the bottom', () => {
@@ -243,9 +220,9 @@ describe('Hud component', () => {
 
     const markerElements = markersContainer?.querySelectorAll<HTMLDivElement>('.hud-planet-marker');
     expect(markerElements?.length).toBe(2);
-    expect(markerElements?.[0]?.style.left).toBe('20%');
+    expect(markerElements?.[0]?.style.transform).toBe('translateX(20%)');
     expect(markerElements?.[0]?.classList.contains('hud-planet-marker--annihilated')).toBe(true);
-    expect(markerElements?.[1]?.style.left).toBe('50%');
+    expect(markerElements?.[1]?.style.transform).toBe('translateX(50%)');
     expect(markerElements?.[1]?.classList.contains('hud-planet-marker--annihilated')).toBe(false);
   });
 
@@ -266,9 +243,11 @@ describe('Hud component', () => {
       );
       vi.mocked(useGameStore.getState).mockReturnValue(state);
 
-      render(<Hud systemRef={mockSystemRef} />);
-      const badgeElement = screen.getByText(expectedLabel);
-      expect(badgeElement.className).toContain(`hud-difficulty-badge--${difficultyPreset}`);
+      const { container } = render(<Hud systemRef={mockSystemRef} />);
+      const statusBay = container.querySelector('.hud-status-bay');
+      expect(statusBay?.className).toContain(`hud-status-bay--${difficultyPreset}`);
+      const labelElement = container.querySelector('.hud-difficulty-label');
+      expect(labelElement?.textContent).toBe(expectedLabel);
     },
   );
 

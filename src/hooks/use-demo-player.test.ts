@@ -846,4 +846,108 @@ describe('useDemoPlayer', () => {
 
     expect(props.systemRef.current.onBeforePhysicsTick).toBe(newerCallback);
   });
+
+  it('produces identical planning snapshot sunRadius before and after flushing highFrequencyTelemetry', () => {
+    const workerHolder: {
+      instance: {
+        onmessage: ((event: MessageEvent<DemoWorkerPlanResponse>) => void) | null;
+        postMessage: ReturnType<typeof vi.fn>;
+        terminate: ReturnType<typeof vi.fn>;
+      } | null;
+    } = { instance: null };
+
+    class MockWorker {
+      onmessage: ((event: MessageEvent<DemoWorkerPlanResponse>) => void) | null = null;
+      postMessage = vi.fn();
+      terminate = vi.fn();
+      constructor() {
+        workerHolder.instance = this;
+      }
+    }
+
+    vi.stubGlobal('Worker', MockWorker);
+    useGameStore.setState({
+      gameStarted: true,
+      isStarting: false,
+      isLoadingLevel: false,
+      isFinishing: false,
+      isDying: false,
+      levelFinished: false,
+      gameOver: false,
+      settingsMenuOpen: false,
+      privacyMenuOpen: false,
+      creditsMenuOpen: false,
+      totalPlanets: 2,
+      annihilatedPlanets: new Set(),
+      orbitingPlanetIndex: 1,
+      sunRadius: 15,
+      settings: {
+        ...useGameStore.getState().settings,
+        demoPlayer: { ...DEMO_PLAYER_DEFAULT_SETTINGS, enabled: true, autoAdvance: true },
+      },
+    });
+
+    const capturedWorkers: MockWorker[] = [];
+    class TrackingMockWorker extends MockWorker {
+      constructor() {
+        super();
+        capturedWorkers.push(this);
+      }
+    }
+    vi.stubGlobal('Worker', TrackingMockWorker);
+
+    let frameCallbacks: Array<(state: unknown, delta: number) => void> = [];
+    vi.mocked(useFrame).mockImplementation((callback) => {
+      frameCallbacks.push(callback as (state: unknown, delta: number) => void);
+      return null;
+    });
+
+    const propsUnflushed = createMockProps();
+    propsUnflushed.systemRef.current.highFrequencyTelemetry = {
+      sunRadius: 42.25,
+      hasPendingSunUpdate: true,
+      reachedSupernovaBoundary: false,
+      reachedCollapseTarget: false,
+      velocity: 0,
+      distToSun: 0,
+      pendingDistanceDelta: 0,
+      pendingTelemetryDt: 0,
+      hasPendingTelemetry: false,
+    };
+
+    const frameState = {
+      camera: {
+        matrixWorldInverse: { elements: [] },
+        projectionMatrix: { elements: [] },
+      },
+    };
+
+    // run with stale store sunRadius (15) vs authoritative holder sunRadius (42.25)
+    renderHook(() => useDemoPlayer(propsUnflushed));
+    frameCallbacks[0](frameState, 0.016);
+    const unflushedRequest = capturedWorkers[0].postMessage.mock.calls[0][0];
+    expect(unflushedRequest.sunRadius).toBe(42.25);
+
+    // now simulate flush so store sunRadius matches holder sunRadius (42.25)
+    useGameStore.setState({ sunRadius: 42.25 });
+    const propsFlushed = createMockProps();
+    propsFlushed.systemRef.current.highFrequencyTelemetry = {
+      sunRadius: 42.25,
+      hasPendingSunUpdate: false,
+      reachedSupernovaBoundary: false,
+      reachedCollapseTarget: false,
+      velocity: 0,
+      distToSun: 0,
+      pendingDistanceDelta: 0,
+      pendingTelemetryDt: 0,
+      hasPendingTelemetry: false,
+    };
+    frameCallbacks = [];
+    renderHook(() => useDemoPlayer(propsFlushed));
+    frameCallbacks[0](frameState, 0.016);
+    const flushedRequest = capturedWorkers[1].postMessage.mock.calls[0][0];
+
+    expect(flushedRequest.sunRadius).toBe(42.25);
+    expect(unflushedRequest.sunRadius).toBe(flushedRequest.sunRadius);
+  });
 });

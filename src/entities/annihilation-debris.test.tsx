@@ -63,6 +63,33 @@ describe('AnnihilationDebris pool engine', () => {
     }
   });
 
+  it('should offset 3D chunks forward in +Z above the z = 0 mist cone plane', () => {
+    const pool = createDebrisPoolState(3);
+    spawnDebrisBurst(pool, {
+      count: 2,
+      originX: 0,
+      originY: 0,
+      originZ: 0,
+      velocityX: 100,
+      velocityY: 0,
+      spawnJitterRadius: 0,
+      coneHalfAngle: Math.PI,
+      minSpeed: 10,
+      maxSpeed: 20,
+      minLifetime: 1.0,
+      maxLifetime: 1.0,
+      minScale: 0.5,
+      maxScale: 0.5,
+      maxSpinRate: 5.0,
+      primaryColorHex: '#ffffff',
+      secondaryColorHex: '#ff4444',
+      randomFn: () => 0.5,
+    });
+
+    expect(pool.positions[2]).toBeGreaterThan(0);
+    expect(pool.velocities[2]).toBeGreaterThanOrEqual(0);
+  });
+
   it('should apply solar-wind push away from the Sun, drag, and O(1) swap compaction', () => {
     const pool = createDebrisPoolState(4);
     spawnDebrisBurst(pool, {

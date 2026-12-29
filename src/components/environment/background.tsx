@@ -57,11 +57,34 @@ const starFragmentShader = `
 `;
 
 /**
+ * Properties controlling individual deep-sky background layer visibility
+ */
+export interface BackgroundProps {
+  /** whether the starfield point cloud is rendered */
+  showStars?: boolean;
+  /** whether constellation line segments are rendered */
+  showConstellations?: boolean;
+  /** whether procedural nebulae are rendered */
+  showNebulae?: boolean;
+  /** whether the Milky Way galactic band is rendered */
+  showMilkyWay?: boolean;
+  /** whether background galaxies are rendered */
+  showGalaxies?: boolean;
+}
+
+/**
  * Background component
  *
  * Renders concentric 3D celestial sphere layers and manages parallax drift by delegating to hooks.
+ * @param props - optional visibility flags for individual background layers
  */
-export function Background() {
+export function Background({
+  showStars = true,
+  showConstellations = true,
+  showNebulae = true,
+  showMilkyWay = true,
+  showGalaxies = true,
+}: BackgroundProps = {}) {
   const groupRef = useRef<Group>(null);
   const materialRef = useRef<ShaderMaterial>(null);
   const { themePrimary } = useThemeColors();
@@ -81,17 +104,18 @@ export function Background() {
       <group rotation={skyRotation}>
         {shaderQuality === 'advanced' && detailLevel !== 'low' && (
           <>
-            <Galaxies data={galaxyData} />
-            <MilkyWay />
-            <Nebulae data={nebulaData} />
+            {showGalaxies && <Galaxies data={galaxyData} />}
+            {showMilkyWay && <MilkyWay />}
+            {showNebulae && <Nebulae data={nebulaData} />}
           </>
         )}
 
         {/* explicit negative render orders keep sky dome layers behind foreground transparents at high camera zoom */}
-        {starGeometry && (
+        {showStars && starGeometry && (
           <points
             geometry={starGeometry}
             frustumCulled={false}
+            matrixAutoUpdate={false}
             layers={1}
             renderOrder={BACKGROUND_RENDER_ORDER_STARS}
           >
@@ -108,10 +132,11 @@ export function Background() {
           </points>
         )}
 
-        {constellationGeometry && (
+        {showConstellations && constellationGeometry && (
           <lineSegments
             geometry={constellationGeometry}
             frustumCulled={false}
+            matrixAutoUpdate={false}
             layers={1}
             renderOrder={BACKGROUND_RENDER_ORDER_CONSTELLATIONS}
           >

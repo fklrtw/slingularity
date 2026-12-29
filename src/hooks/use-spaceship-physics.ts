@@ -3,18 +3,41 @@ import type React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { type Mesh, Vector3 } from 'three';
 import { APP_SUN_POS } from '../app.config';
+import {
+  ORBITAL_DEBRIS_SPACESHIP_HULL_COLOR,
+  ORBITAL_DEBRIS_SPACESHIP_RADIUS,
+} from '../entities/orbital-debris.config';
+import type { CelestialBodyData } from '../entities/planet';
+import { PLANETS_PLANET_CRASH_BUFFER } from '../entities/planet.config';
 import { PORTALS_PORTAL_SIZE } from '../entities/portal.config';
 import type { SystemRefData } from '../entities/solar-system';
 import { SOLAR_SYSTEM_DT_MAX } from '../entities/solar-system.config';
-import { SPACESHIP_SPEED_MULTIPLIER } from '../entities/spaceship.config';
+import { SPACESHIP_MASS, SPACESHIP_SPEED_MULTIPLIER } from '../entities/spaceship.config';
+import {
+  createOrbitalDebrisPool,
+  findSpaceshipOrbitalDebrisCollision,
+  removeOrbitalDebrisChunk,
+  spawnCollisionOrbitalDebris,
+} from '../physics/orbital-debris-physics';
+import {
+  type CollisionImpactResult,
+  computeCollisionConeVelocity,
+  computeCollisionImpactKinematics,
+} from '../physics/solar-system-physics';
 import {
   calculateNextState,
   checkOrbitCapture,
   computeOrbitReleaseHintFactor,
   convertVelocityToPlanetFrame,
 } from '../physics/spaceship-physics';
+import { flushHighFrequencyTelemetry } from '../physics/telemetry-sync';
 import { useGameStore } from '../store';
-import { TEXT_REASON_PLANET_CRASH, TEXT_REASON_SUN_CRASH } from '../text.config';
+import {
+  TEXT_REASON_DEBRIS_CRASH,
+  TEXT_REASON_PLANET_CRASH,
+  TEXT_REASON_SUN_CRASH,
+} from '../text.config';
+import { seededRandom } from '../utils/random';
 
 /**
  * Properties for the useSpaceshipPhysics hook.
@@ -29,6 +52,27 @@ export interface UseSpaceshipPhysicsProps {
 }
 
 // --- Scratchpad Vectors (to avoid GC allocations in hot paths) ---
+const _spaceshipWorldVelocity = new Vector3();
+const _impactVelocitySpaceship = new Vector3();
+const _impactVelocityBody = new Vector3();
+const _debrisChunkPosition = new Vector3();
+const _debrisChunkVelocity = new Vector3();
+const _spaceshipImpactResult: CollisionImpactResult = {
+  impactSpeedScaleA: 1.0,
+  impactSpeedScaleB: 1.0,
+  relativeSpeed: 0,
+};
+// hoisted scratch descriptor representing the Spaceship when spawning Comet impact debris
+const _spaceshipDebrisDescriptor: CelestialBodyData = {
+  id: 'spaceship-impact-scratch',
+  position: new Vector3(),
+  velocity: new Vector3(),
+  mass: SPACESHIP_MASS,
+  radius: ORBITAL_DEBRIS_SPACESHIP_RADIUS,
+  atmosphereRadius: ORBITAL_DEBRIS_SPACESHIP_RADIUS,
+  crashRadius: ORBITAL_DEBRIS_SPACESHIP_RADIUS,
+  color: ORBITAL_DEBRIS_SPACESHIP_HULL_COLOR,
+};
 
 /**
  * Handles the pure movement integration and basic state synchronization
@@ -63,11 +107,8 @@ export function useSpaceshipPhysics({
   const triggerBoostRef = useRef(false);
 
   const setOrbitingPlanet = useGameStore((s) => s.setOrbitingPlanet);
-  const addDistance = useGameStore((s) => s.addDistance);
-  const tickTime = useGameStore((s) => s.tickTime);
+  const updateSpaceshipTelemetry = useGameStore((s) => s.updateSpaceshipTelemetry);
   const clearLastAnnihilated = useGameStore((s) => s.clearLastAnnihilated);
-  const setVelocity = useGameStore((s) => s.setVelocity);
-  const setDistToSun = useGameStore((s) => s.setDistToSun);
   const levelFinished = useGameStore((s) => s.levelFinished);
   const isSpaceshipAnnihilated = useGameStore((s) => s.isSpaceshipAnnihilated);
   const startDying = useGameStore((s) => s.startDying);
@@ -92,11 +133,14 @@ export function useSpaceshipPhysics({
     entrySpeedRef.current = null;
     entryRadiusRef.current = null;
     initialOffsetRef.current = null;
+    lastOrbitingPlanetIndexRef.current = useGameStore.getState().orbitingPlanetIndex;
     crashedIntoPlanetRef.current = false;
     triggerBoostRef.current = false;
     if (systemRef.current) {
       systemRef.current.orbitOverspeedFactor = 0;
       systemRef.current.orbitReleaseHintFactor = 0;
+      systemRef.current.spaceshipImpactDebrisSpeedScale = 1.0;
+      systemRef.current.spaceshipImpactConeVelocity = undefined;
     }
   }, [resetCounter, initialPosition, initialVelocity]);
 
@@ -143,8 +187,9 @@ export function useSpaceshipPhysics({
         lastAnnihilatedIndex,
         level,
         isPortalInitialized,
-        sunRadius,
       } = gameStoreState;
+      // read authoritative sun radius from the non-reactive holder when driven by fixed-timestep loop
+      const sunRadius = systemData.highFrequencyTelemetry?.sunRadius ?? gameStoreState.sunRadius;
 
       const planets = systemData.planets;
       const currentPos = posRef.current;
@@ -197,6 +242,8 @@ export function useSpaceshipPhysics({
       systemData.orbitOverspeedFactor = nextState.orbitOverspeedFactor ?? 0;
 
       if (orbitingPlanetIndex !== null && nextState.orbitingPlanetIndex === null) {
+        // flush orbiting-phase distance before clearing orbit index so it never leaks into travelDistanceSinceOrbit
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
         setOrbitingPlanet(null);
       }
 
@@ -216,6 +263,37 @@ export function useSpaceshipPhysics({
       // check for physical collisions
       const shipSunDist = currentPos.distanceTo(APP_SUN_POS);
       if (shipSunDist < sunRadius) {
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
+        // resolve mass-weighted impact kinematics against the Sun without mutating Sun velocity
+        const sunBody = planets[0];
+        if (sunBody) {
+          _spaceshipWorldVelocity.copy(currentVel);
+          if (orbitingPlanetIndex !== null && planets[orbitingPlanetIndex]) {
+            _spaceshipWorldVelocity.add(planets[orbitingPlanetIndex].velocity);
+          }
+          computeCollisionImpactKinematics(
+            currentPos,
+            _spaceshipWorldVelocity,
+            SPACESHIP_MASS,
+            sunBody.position,
+            sunBody.velocity,
+            sunBody.mass,
+            _impactVelocitySpaceship,
+            _impactVelocityBody,
+            _spaceshipImpactResult,
+          );
+          velRef.current.copy(_impactVelocitySpaceship);
+          systemData.spaceshipImpactDebrisSpeedScale = _spaceshipImpactResult.impactSpeedScaleA;
+          if (!systemData.spaceshipImpactConeVelocity) {
+            systemData.spaceshipImpactConeVelocity = new Vector3();
+          }
+          computeCollisionConeVelocity(
+            _spaceshipWorldVelocity,
+            _impactVelocitySpaceship,
+            _spaceshipImpactResult.relativeSpeed,
+            systemData.spaceshipImpactConeVelocity,
+          );
+        }
         // during game over observation mode, annihilate the Spaceship without re-triggering death
         if (gameStoreState.gameOver) {
           annihilateSpaceship();
@@ -223,22 +301,143 @@ export function useSpaceshipPhysics({
           startDying(TEXT_REASON_SUN_CRASH);
         }
       } else if (crashedIntoPlanetRef.current) {
-        // use index detection to find which planet we hit
-        for (let i = 1; i < planets.length; i++) {
-          const p = planets[i];
-          if (annihilatedPlanets.has(i)) {
-            continue;
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
+        // use exact hit body index from physics so fast grazing Comet hits never slip past
+        const hitIndex = nextState.crashedPlanetIndex;
+        if (hitIndex !== null && !annihilatedPlanets.has(hitIndex)) {
+          const hitBody = planets[hitIndex];
+          if (hitBody) {
+            _spaceshipWorldVelocity.copy(currentVel);
+            if (orbitingPlanetIndex !== null && planets[orbitingPlanetIndex]) {
+              _spaceshipWorldVelocity.add(planets[orbitingPlanetIndex].velocity);
+            }
+            // spawn persistent orbiting debris chunks from pre-impact Spaceship–Comet states
+            if (hitBody.isComet) {
+              if (!systemData.orbitalDebris) {
+                systemData.orbitalDebris = createOrbitalDebrisPool();
+              }
+              _spaceshipDebrisDescriptor.position.copy(currentPos);
+              _spaceshipDebrisDescriptor.velocity.copy(_spaceshipWorldVelocity);
+              const collisionSeed =
+                (resetCounter + 1) * 100019 + (systemData.physicsTick ?? 0) * 7919 + hitIndex * 31;
+              spawnCollisionOrbitalDebris(
+                systemData.orbitalDebris,
+                hitBody,
+                _spaceshipDebrisDescriptor,
+                seededRandom(collisionSeed),
+              );
+            }
+            computeCollisionImpactKinematics(
+              currentPos,
+              _spaceshipWorldVelocity,
+              SPACESHIP_MASS,
+              hitBody.position,
+              hitBody.velocity,
+              hitBody.mass,
+              _impactVelocitySpaceship,
+              _impactVelocityBody,
+              _spaceshipImpactResult,
+            );
+            velRef.current.copy(_impactVelocitySpaceship);
+            systemData.spaceshipImpactDebrisSpeedScale = _spaceshipImpactResult.impactSpeedScaleA;
+            if (!systemData.spaceshipImpactConeVelocity) {
+              systemData.spaceshipImpactConeVelocity = new Vector3();
+            }
+            computeCollisionConeVelocity(
+              _spaceshipWorldVelocity,
+              _impactVelocitySpaceship,
+              _spaceshipImpactResult.relativeSpeed,
+              systemData.spaceshipImpactConeVelocity,
+            );
+            if (!hitBody.impactConeVelocity) {
+              hitBody.impactConeVelocity = new Vector3();
+            }
+            computeCollisionConeVelocity(
+              hitBody.velocity,
+              _impactVelocityBody,
+              _spaceshipImpactResult.relativeSpeed,
+              hitBody.impactConeVelocity,
+            );
+            hitBody.isCollisionAnnihilation = true;
+            hitBody.velocity.copy(_impactVelocityBody);
+            hitBody.impactDebrisSpeedScale = _spaceshipImpactResult.impactSpeedScaleB;
           }
-          if (currentPos.distanceTo(p.position) < p.crashRadius) {
-            disablePlanet(i);
-            break;
-          }
+          disablePlanet(hitIndex);
         }
         // during game over observation mode, annihilate the Spaceship without re-triggering death
         if (gameStoreState.gameOver) {
           annihilateSpaceship();
         } else {
           startDying(TEXT_REASON_PLANET_CRASH);
+        }
+      } else if (systemData.orbitalDebris && systemData.orbitalDebris.activeCount > 0) {
+        const hitChunkIndex = findSpaceshipOrbitalDebrisCollision(
+          systemData.orbitalDebris,
+          currentPos,
+          PLANETS_PLANET_CRASH_BUFFER,
+        );
+        if (hitChunkIndex !== -1) {
+          flushHighFrequencyTelemetry(systemData, useGameStore.getState());
+          const debrisPool = systemData.orbitalDebris;
+          const twoOffset = hitChunkIndex * 2;
+          const chunkPositionX = debrisPool.positions[twoOffset];
+          const chunkPositionY = debrisPool.positions[twoOffset + 1];
+          const chunkVelocityX = debrisPool.velocities[twoOffset];
+          const chunkVelocityY = debrisPool.velocities[twoOffset + 1];
+          const chunkRadius = debrisPool.radii[hitChunkIndex];
+          const chunkMass = debrisPool.masses[hitChunkIndex];
+          const chunkColorHex = debrisPool.colorHexes[hitChunkIndex];
+
+          _spaceshipWorldVelocity.copy(currentVel);
+          if (orbitingPlanetIndex !== null && planets[orbitingPlanetIndex]) {
+            _spaceshipWorldVelocity.add(planets[orbitingPlanetIndex].velocity);
+          }
+          _debrisChunkPosition.set(chunkPositionX, chunkPositionY, 0);
+          _debrisChunkVelocity.set(chunkVelocityX, chunkVelocityY, 0);
+
+          computeCollisionImpactKinematics(
+            currentPos,
+            _spaceshipWorldVelocity,
+            SPACESHIP_MASS,
+            _debrisChunkPosition,
+            _debrisChunkVelocity,
+            chunkMass,
+            _impactVelocitySpaceship,
+            _impactVelocityBody,
+            _spaceshipImpactResult,
+          );
+          velRef.current.copy(_impactVelocitySpaceship);
+          systemData.spaceshipImpactDebrisSpeedScale = _spaceshipImpactResult.impactSpeedScaleA;
+          if (!systemData.spaceshipImpactConeVelocity) {
+            systemData.spaceshipImpactConeVelocity = new Vector3();
+          }
+          computeCollisionConeVelocity(
+            _spaceshipWorldVelocity,
+            _impactVelocitySpaceship,
+            _spaceshipImpactResult.relativeSpeed,
+            systemData.spaceshipImpactConeVelocity,
+          );
+
+          systemData.emitAnnihilationDebris?.(
+            chunkPositionX,
+            chunkPositionY,
+            0,
+            _impactVelocityBody.x,
+            _impactVelocityBody.y,
+            chunkRadius,
+            Math.PI,
+            chunkColorHex,
+            '#ffffff',
+            'comet',
+            _spaceshipImpactResult.impactSpeedScaleB,
+          );
+          removeOrbitalDebrisChunk(debrisPool, hitChunkIndex);
+
+          if (gameStoreState.gameOver) {
+            annihilateSpaceship();
+          } else {
+            startDying(TEXT_REASON_DEBRIS_CRASH);
+          }
         }
       }
 
@@ -256,6 +455,7 @@ export function useSpaceshipPhysics({
             : useGameStore.getState().portalPosition;
         const distToPortal = currentPos.distanceTo(portalPos);
         if (distToPortal < PORTALS_PORTAL_SIZE + 2) {
+          flushHighFrequencyTelemetry(systemData, useGameStore.getState());
           startFinishing();
         }
       }
@@ -263,6 +463,7 @@ export function useSpaceshipPhysics({
       if (orbitingPlanetIndex === null && !gameStoreState.isDying && !gameStoreState.isFinishing) {
         const captureIndex = checkOrbitCapture(currentPos, currentVel, planets, annihilatedPlanets);
         if (captureIndex !== null) {
+          flushHighFrequencyTelemetry(systemData, useGameStore.getState());
           // convert incoming world velocity into the captured planet's local frame for a kink-free entry
           convertVelocityToPlanetFrame(currentVel, planets[captureIndex].velocity);
           // record captured planet immediately so a zero-delay annihilation on the next tick routes
@@ -281,24 +482,29 @@ export function useSpaceshipPhysics({
             currentVel.y + nextActivePlanet.velocity.y,
           )
         : currentVel.length();
-      setVelocity(reportedSpeed);
-      setDistToSun(currentPos.distanceTo(APP_SUN_POS));
-      addDistance(reportedSpeed * dt);
-      tickTime(dt);
+      const distanceToSun = currentPos.distanceTo(APP_SUN_POS);
+      if (systemData.isFixedTimestepDriven && systemData.highFrequencyTelemetry) {
+        // accumulate per-tick telemetry in the non-reactive holder for batched store sync
+        const telemetry = systemData.highFrequencyTelemetry;
+        telemetry.velocity = reportedSpeed;
+        telemetry.distToSun = distanceToSun;
+        telemetry.pendingDistanceDelta += reportedSpeed * dt;
+        telemetry.pendingTelemetryDt += dt;
+        telemetry.hasPendingTelemetry = true;
+      } else {
+        updateSpaceshipTelemetry(reportedSpeed, distanceToSun, reportedSpeed * dt, dt);
+      }
     },
     [
-      addDistance,
       annihilateSpaceship,
       clearLastAnnihilated,
       disablePlanet,
       resetCounter,
-      setDistToSun,
       setOrbitingPlanet,
-      setVelocity,
       startDying,
       startFinishing,
       systemRef,
-      tickTime,
+      updateSpaceshipTelemetry,
     ],
   );
 

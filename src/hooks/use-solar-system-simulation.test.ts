@@ -16,16 +16,21 @@ vi.mock('@react-three/fiber', () => ({
 }));
 
 // Mock Store
-vi.mock('../store', () => ({
-  useGameStore: Object.assign(vi.fn(), {
-    getState: vi.fn(),
-  }),
-}));
+vi.mock('../store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../store')>();
+  return {
+    ...actual,
+    useGameStore: Object.assign(vi.fn(), {
+      getState: vi.fn(),
+    }),
+  };
+});
 
 describe('useSolarSystemSimulation', () => {
   let frameCallback: RenderCallback;
   const mockFinishLevel = vi.fn();
   const mockGrowSun = vi.fn();
+  const mockSyncSimulationTelemetry = vi.fn();
   const mockDisablePlanet = vi.fn();
   const mockDisableRings = vi.fn();
   const mockSetLastPlanetDist = vi.fn();
@@ -43,6 +48,7 @@ describe('useSolarSystemSimulation', () => {
     gameOver: false,
     levelFinished: false,
     growSun: mockGrowSun,
+    syncSimulationTelemetry: mockSyncSimulationTelemetry,
     sunRadius: 10,
     sunStatus: 'normal',
     sunMass: 20000,
@@ -128,9 +134,30 @@ describe('useSolarSystemSimulation', () => {
     renderHook(() => useSolarSystemSimulation(systemRef));
     frameCallback({ scene: mockScene } as unknown as FiberType.RootState, 0.016);
 
-    expect(mockGrowSun).toHaveBeenCalled();
+    expect(mockSyncSimulationTelemetry).toHaveBeenCalled();
     // Planet angle should have changed from 0
     expect(systemRef.current.planets[1].currentAngle).not.toBe(0);
+  });
+
+  it('flushes accumulated telemetry once SOLAR_SYSTEM_TELEMETRY_STORE_SYNC_INTERVAL_SECONDS elapses', () => {
+    const nowSpy = vi.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(1000);
+    renderHook(() => useSolarSystemSimulation(systemRef));
+
+    // initial frame flushes because lastTelemetryStoreSyncTimeRef starts at -Infinity
+    frameCallback({ scene: mockScene } as unknown as FiberType.RootState, 0.016);
+    expect(mockSyncSimulationTelemetry).toHaveBeenCalledTimes(1);
+
+    // advancing less than 1/15 s (~66.7 ms) should not trigger another flush
+    nowSpy.mockReturnValue(1030);
+    frameCallback({ scene: mockScene } as unknown as FiberType.RootState, 0.016);
+    expect(mockSyncSimulationTelemetry).toHaveBeenCalledTimes(1);
+
+    // advancing past the sync interval must flush accumulated values
+    nowSpy.mockReturnValue(1080);
+    frameCallback({ scene: mockScene } as unknown as FiberType.RootState, 0.016);
+    expect(mockSyncSimulationTelemetry).toHaveBeenCalledTimes(2);
+    nowSpy.mockRestore();
   });
 
   it('should trigger triggerSupernova if sun exceeds lastPlanetDist', () => {
@@ -453,5 +480,134 @@ describe('useSolarSystemSimulation', () => {
     vi.spyOn(performance, 'now').mockReturnValue(1080);
     frameCallback({ scene: mockScene } as unknown as FiberType.RootState, 0.017);
     expect(mockSetPortalPosition).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves Comet-Planet collisions in lockstep with mass-weighted velocity exchange', () => {
+    const collisionSystemRef = {
+      current: {
+        planets: [
+          {
+            isSun: true,
+            position: new Vector3(0, 0, 0),
+            radius: 10,
+            atmosphereRadius: 10,
+            crashRadius: 10,
+            mass: 20000,
+            velocity: new Vector3(0, 0, 0),
+          },
+          {
+            id: 'p1',
+            position: new Vector3(100, 0, 0),
+            radius: 10,
+            atmosphereRadius: 20,
+            crashRadius: 10.5,
+            mass: 2200,
+            isPlanet: true,
+            semiMajorAxis: 100,
+            semiMinorAxis: 100,
+            focusOffset: 0,
+            velocity: new Vector3(0, 25, 0),
+            currentAngle: 0,
+          },
+          {
+            id: 'c1',
+            position: new Vector3(105, 0, 0),
+            radius: 5,
+            atmosphereRadius: 10,
+            crashRadius: 5.5,
+            mass: 440,
+            isComet: true,
+            isPlanet: false,
+            velocity: new Vector3(-200, 0, 0),
+            currentAngle: 0,
+          },
+        ],
+        counter: 0,
+        portalDist: 250,
+        portalPosition: new Vector3(),
+      },
+    } as unknown as RefObject<SystemRefData>;
+
+    renderHook(() => useSolarSystemSimulation(collisionSystemRef));
+
+    // single rendered frame must detect and resolve the collision immediately without a 0.5 s delay
+    frameCallback({ scene: mockScene } as unknown as FiberType.RootState, 0.017);
+
+    expect(mockDisablePlanet).toHaveBeenCalledWith(1);
+    expect(mockDisablePlanet).toHaveBeenCalledWith(2);
+    // lighter comet velocity should shift substantially toward the heavier planet
+    expect(collisionSystemRef.current.planets[2].velocity.x).toBeGreaterThan(-200);
+    expect(collisionSystemRef.current.planets[2].impactDebrisSpeedScale).toBeDefined();
+    // Comet–Planet collision must spawn persistent orbiting debris chunks
+    expect(collisionSystemRef.current.orbitalDebris).toBeDefined();
+    expect(collisionSystemRef.current.orbitalDebris?.activeCount).toBeGreaterThanOrEqual(4);
+  });
+
+  it('advances orbiting debris chunks even without remaining Comets and adds Sun mass on consumption', () => {
+    const debrisSystemRef = {
+      current: {
+        planets: [
+          {
+            isSun: true,
+            position: new Vector3(0, 0, 0),
+            radius: 10,
+            atmosphereRadius: 10,
+            crashRadius: 10,
+            mass: 20000,
+            velocity: new Vector3(0, 0, 0),
+          },
+          {
+            id: 'p1',
+            position: new Vector3(180, 0, 0),
+            radius: 10,
+            atmosphereRadius: 20,
+            crashRadius: 10.5,
+            mass: 2200,
+            isPlanet: true,
+            semiMajorAxis: 180,
+            semiMinorAxis: 180,
+            focusOffset: 0,
+            velocity: new Vector3(0, 25, 0),
+            currentAngle: 0,
+          },
+        ],
+        counter: 0,
+        portalDist: 300,
+        portalPosition: new Vector3(),
+      },
+    } as unknown as RefObject<SystemRefData>;
+
+    renderHook(() => useSolarSystemSimulation(debrisSystemRef));
+
+    // seed one Sun-bound chunk and one orbiting chunk into the freshly initialized pool
+    const pool = debrisSystemRef.current.orbitalDebris;
+    expect(pool).toBeDefined();
+    if (!pool) {
+      return;
+    }
+    pool.activeCount = 2;
+    pool.positions[0] = 100;
+    pool.positions[1] = 0;
+    pool.previousPositions[0] = 100;
+    pool.previousPositions[1] = 0;
+    pool.velocities[0] = 0;
+    pool.velocities[1] = 280;
+    pool.masses[0] = 120;
+    pool.radii[0] = 2;
+
+    pool.positions[2] = 11;
+    pool.positions[3] = 0;
+    pool.previousPositions[2] = 11;
+    pool.previousPositions[3] = 0;
+    pool.velocities[2] = -300;
+    pool.velocities[3] = 0;
+    pool.masses[1] = 180;
+    pool.radii[1] = 2;
+
+    frameCallback({ scene: mockScene } as unknown as FiberType.RootState, 0.02);
+
+    expect(mockAddSunMass).toHaveBeenCalledWith(180);
+    expect(pool.activeCount).toBe(1);
+    expect(pool.positions[1]).toBeGreaterThan(0);
   });
 });

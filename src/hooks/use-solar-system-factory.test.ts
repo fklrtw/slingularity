@@ -255,6 +255,7 @@ describe('useSolarSystemFactory', () => {
           steeringPlanetIndex: null,
           orbitingPlanetIndex: 1,
           crashedIntoPlanet: false,
+          crashedPlanetIndex: null,
         };
 
         for (let step = 0; step < 200; step++) {

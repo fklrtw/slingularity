@@ -161,3 +161,33 @@ export const ANNIHILATION_DEBRIS_SPARK_WIDTH = 0.32;
  * Unit: radians per second.
  */
 export const ANNIHILATION_DEBRIS_CHUNK_SPIN_MAX = 6.0;
+
+/**
+ * Reference relative impact speed that maps to a 1.0x debris ejection speed multiplier
+ * Unit: simulation velocity units per second. Constraints: must be positive.
+ */
+export const ANNIHILATION_DEBRIS_IMPACT_SPEED_REFERENCE = 400.0;
+
+/**
+ * Minimum debris ejection speed multiplier for low-energy impacts
+ * Unit: multiplier. Constraints: must be positive.
+ */
+export const ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MIN = 0.75;
+
+/**
+ * Maximum debris ejection speed multiplier for high-energy impacts
+ * Unit: multiplier. Constraints: must be >= ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MIN.
+ */
+export const ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MAX = 2.0;
+
+/**
+ * Weight controlling how strongly relative impact speed scales debris ejection speed
+ * Unit: ratio. Constraints: must be non-negative.
+ */
+export const ANNIHILATION_DEBRIS_IMPACT_RELATIVE_WEIGHT = 0.65;
+
+/**
+ * Positive Z offset placing 3D tumbling debris chunks in front of the z = 0 mist cone
+ * Unit: game units. Constraints: must be non-negative.
+ */
+export const ANNIHILATION_DEBRIS_CHUNK_Z_OFFSET = 1.2;

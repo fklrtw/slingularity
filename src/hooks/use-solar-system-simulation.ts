@@ -1,31 +1,64 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import { Vector3 } from 'three';
-import { APP_COLLISION_CHECK_INTERVAL } from '../app.config';
 import { PHYSICS_TRANSITION_FINISH_DELAY } from '../components/ui/finish-screen.config';
 import { GAME_OVER_SCREEN_TRANSITION_DIE_DELAY } from '../components/ui/game-over-screen.config';
+import {
+  ORBITAL_DEBRIS_ESCAPE_BOUNDARY_MULTIPLIER,
+  ORBITAL_DEBRIS_ESCAPE_BOUNDARY_PADDING,
+} from '../entities/orbital-debris.config';
 import { PORTALS_PORTAL_DIST_OFFSET } from '../entities/portal.config';
 import type { SystemRefData } from '../entities/solar-system';
 import {
+  SOLAR_SYSTEM_COMET_MIN_PERIAPSIS,
   SOLAR_SYSTEM_DT_MAX,
   SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
   SOLAR_SYSTEM_MAX_FIXED_STEPS_PER_FRAME,
   SOLAR_SYSTEM_PLANET_OMEGA,
   SOLAR_SYSTEM_PORTAL_STORE_SYNC_INTERVAL_SECONDS,
+  SOLAR_SYSTEM_TELEMETRY_STORE_SYNC_INTERVAL_SECONDS,
 } from '../entities/solar-system.config';
 import { SPACESHIP_SPEED_MULTIPLIER } from '../entities/spaceship.config';
-import type { AnnihilationResult } from '../physics/solar-system-physics';
 import {
+  clearOrbitalDebrisPool,
+  createOrbitalDebrisPool,
+  createOrbitalDebrisStepEvents,
+  spawnCollisionOrbitalDebris,
+  stepOrbitalDebrisPool,
+} from '../physics/orbital-debris-physics';
+import type { AnnihilationResult, CollisionImpactResult } from '../physics/solar-system-physics';
+import {
+  advancePhysicsAccumulator,
   calculatePlanetNextState,
   checkAnnihilationCollisions,
+  computeCollisionConeVelocity,
+  computeCollisionImpactKinematics,
+  createCometGravitySources,
   getPlanetOrbitState,
+  populateCometGravitySources,
 } from '../physics/solar-system-physics';
-import { useGameStore } from '../store';
+import { flushHighFrequencyTelemetry } from '../physics/telemetry-sync';
+import { computeNextSunRadius, useGameStore } from '../store';
+import { seededRandom } from '../utils/random';
 
 const _v1 = new Vector3();
 const _portalAnchorPosition = new Vector3();
 const _portalAnchorVelocity = new Vector3();
-const _collisionResult: AnnihilationResult = { annihilatedPlanets: [], annihilatedRings: [] };
+const _collisionResult: AnnihilationResult = {
+  annihilatedPlanets: [],
+  annihilatedRings: [],
+  collisionPairsA: [],
+  collisionPairsB: [],
+};
+const _celestialImpactVelocityA = new Vector3();
+const _celestialImpactVelocityB = new Vector3();
+const _celestialImpactResult: CollisionImpactResult = {
+  impactSpeedScaleA: 1.0,
+  impactSpeedScaleB: 1.0,
+  relativeSpeed: 0,
+};
+const _cometGravitySources = createCometGravitySources(32);
+const _orbitalDebrisStepEvents = createOrbitalDebrisStepEvents();
 
 /**
  * Hook to drive the solar system simulation
@@ -39,7 +72,6 @@ const _collisionResult: AnnihilationResult = { annihilatedPlanets: [], annihilat
 export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefData>) {
   const gameOver = useGameStore((s) => s.gameOver);
   const levelFinished = useGameStore((s) => s.levelFinished);
-  const growSun = useGameStore((s) => s.growSun);
   const resetCounter = useGameStore((s) => s.resetCounter);
   const disablePlanet = useGameStore((s) => s.disablePlanet);
   const disableRings = useGameStore((s) => s.disableRings);
@@ -48,11 +80,11 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
   const triggerGameOver = useGameStore((s) => s.triggerGameOver);
   const setPortalPosition = useGameStore((s) => s.setPortalPosition);
 
-  const lastCollisionCheckRef = useRef(0);
   const finishTimerRef = useRef(0);
   const deathTimerRef = useRef(0);
   const portalOrbitAngleRef = useRef<number | null>(null);
   const lastPortalStoreSyncTimeRef = useRef(-Infinity);
+  const lastTelemetryStoreSyncTimeRef = useRef(-Infinity);
 
   // reset transition timer on game end or level completion
   useEffect(() => {
@@ -62,12 +94,53 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
     }
   }, [gameOver, levelFinished]);
 
+  // flush any accumulated telemetry on unmount so no deltas are lost
+  useEffect(() => {
+    return () => {
+      if (systemRef.current) {
+        flushHighFrequencyTelemetry(systemRef.current, useGameStore.getState());
+      }
+    };
+  }, [systemRef]);
+
   // update last planet distance only when level changes
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally recalculate distance on level reset
   useEffect(() => {
     portalOrbitAngleRef.current = null;
     lastPortalStoreSyncTimeRef.current = -Infinity;
+    lastTelemetryStoreSyncTimeRef.current = -Infinity;
     if (systemRef.current) {
+      // reset pooled orbiting debris chunks cleanly on level transitions or restarts
+      if (!systemRef.current.orbitalDebris) {
+        systemRef.current.orbitalDebris = createOrbitalDebrisPool();
+      } else {
+        clearOrbitalDebrisPool(systemRef.current.orbitalDebris);
+      }
+      // reset high-frequency telemetry holder for the new level
+      const initialSunRadius = useGameStore.getState().sunRadius;
+      if (!systemRef.current.highFrequencyTelemetry) {
+        systemRef.current.highFrequencyTelemetry = {
+          sunRadius: initialSunRadius,
+          previousSunRadius: initialSunRadius,
+          hasPendingSunUpdate: false,
+          reachedSupernovaBoundary: false,
+          reachedCollapseTarget: false,
+          velocity: 0,
+          distToSun: 0,
+          pendingDistanceDelta: 0,
+          pendingTelemetryDt: 0,
+          hasPendingTelemetry: false,
+        };
+      } else {
+        systemRef.current.highFrequencyTelemetry.sunRadius = initialSunRadius;
+        systemRef.current.highFrequencyTelemetry.previousSunRadius = initialSunRadius;
+        systemRef.current.highFrequencyTelemetry.hasPendingSunUpdate = false;
+        systemRef.current.highFrequencyTelemetry.reachedSupernovaBoundary = false;
+        systemRef.current.highFrequencyTelemetry.reachedCollapseTarget = false;
+        systemRef.current.highFrequencyTelemetry.pendingDistanceDelta = 0;
+        systemRef.current.highFrequencyTelemetry.pendingTelemetryDt = 0;
+        systemRef.current.highFrequencyTelemetry.hasPendingTelemetry = false;
+      }
       // prefer the pre-calculated portal distance from the factory
       if (systemRef.current.portalDist > 0) {
         setLastPlanetDist(systemRef.current.portalDist);
@@ -97,7 +170,7 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
       return;
     }
 
-    // pause simulation if menu is open
+    // pause simulation if menu is open and flush any pending telemetry first
     const gameStoreState = useGameStore.getState();
     if (
       gameStoreState.settingsMenuOpen ||
@@ -105,12 +178,35 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
       gameStoreState.creditsMenuOpen ||
       gameStoreState.isLoadingLevel
     ) {
+      flushHighFrequencyTelemetry(systemRef.current, gameStoreState);
       return;
     }
 
-    const { sunRadius, gameStarted, isFinishing, isDying } = gameStoreState;
-
     const systemData = systemRef.current;
+    if (!systemData.highFrequencyTelemetry) {
+      systemData.highFrequencyTelemetry = {
+        sunRadius: gameStoreState.sunRadius,
+        previousSunRadius: gameStoreState.sunRadius,
+        hasPendingSunUpdate: false,
+        reachedSupernovaBoundary: false,
+        reachedCollapseTarget: false,
+        velocity: gameStoreState.velocity,
+        distToSun: gameStoreState.distToSun,
+        pendingDistanceDelta: 0,
+        pendingTelemetryDt: 0,
+        hasPendingTelemetry: false,
+      };
+    }
+    const telemetry = systemData.highFrequencyTelemetry;
+    const { gameStarted, isFinishing, isDying } = gameStoreState;
+
+    // only seed sunRadius from the store before the fixed-timestep loop takes authority
+    if (!gameStarted || !systemData.isFixedTimestepDriven) {
+      telemetry.sunRadius = gameStoreState.sunRadius;
+      telemetry.previousSunRadius = gameStoreState.sunRadius;
+    }
+    const sunRadius = telemetry.sunRadius;
+
     const planets = systemData.planets;
     const now = performance.now() / 1000;
 
@@ -118,6 +214,7 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
     let isSwallowing = sunRadius >= systemData.portalDist;
 
     if (isSwallowing && !gameStoreState.isPortalAnnihilated && !gameStoreState.isStarting) {
+      flushHighFrequencyTelemetry(systemData, useGameStore.getState());
       useGameStore.getState().disablePortal();
     }
 
@@ -125,6 +222,7 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
     if (isFinishing && !levelFinished) {
       finishTimerRef.current += delta;
       if (finishTimerRef.current > PHYSICS_TRANSITION_FINISH_DELAY) {
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
         finishLevel();
       }
     }
@@ -133,6 +231,7 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
     if (isDying && !gameOver) {
       deathTimerRef.current += delta;
       if (deathTimerRef.current > GAME_OVER_SCREEN_TRANSITION_DIE_DELAY) {
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
         triggerGameOver(gameStoreState.gameOverReason);
       }
     }
@@ -157,12 +256,14 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
       systemData.previousPortalPosition = systemData.portalPosition.clone();
     }
 
-    const maxAccumulatedTime =
-      SOLAR_SYSTEM_FIXED_PHYSICS_STEP * SOLAR_SYSTEM_MAX_FIXED_STEPS_PER_FRAME;
-    let accumulator = (systemData.physicsAccumulator ?? 0) + framePhysicsDelta;
-    if (accumulator > maxAccumulatedTime) {
-      accumulator = maxAccumulatedTime;
-    }
+    // advance fixed-step accumulator; drop excess backlog if a frame hitch hits the step cap
+    const accumulatorResult = advancePhysicsAccumulator(
+      systemData.physicsAccumulator ?? 0,
+      framePhysicsDelta,
+      SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
+      SOLAR_SYSTEM_MAX_FIXED_STEPS_PER_FRAME,
+    );
+    const accumulator = accumulatorResult.remainingAccumulator;
 
     // locate the outermost planet once before ticking
     let lastPlanet: SystemRefData['planets'][number] | undefined;
@@ -175,34 +276,38 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
       }
     }
 
-    let stepsExecuted = 0;
     let portalUpdatedThisFrame = false;
-    while (
-      accumulator >= SOLAR_SYSTEM_FIXED_PHYSICS_STEP &&
-      stepsExecuted < SOLAR_SYSTEM_MAX_FIXED_STEPS_PER_FRAME
-    ) {
-      accumulator -= SOLAR_SYSTEM_FIXED_PHYSICS_STEP;
-      stepsExecuted++;
-
+    for (let stepIndex = 0; stepIndex < accumulatorResult.stepCount; stepIndex++) {
       // snapshot previous positions right before advancing for smooth render interpolation
       const previousPlanetPositions = systemData.previousPlanetPositions;
       for (let i = 0; i < planets.length; i++) {
         previousPlanetPositions[i].copy(planets[i].position);
       }
       systemData.previousPortalPosition.copy(systemData.portalPosition);
+      telemetry.previousSunRadius = telemetry.sunRadius;
 
       // advance integer physics tick and let the Demo Player fire exact-tick releases before integration
       const nextTick = (systemData.physicsTick ?? 0) + 1;
       systemData.physicsTick = nextTick;
-      systemData.onBeforePhysicsTick?.(nextTick);
+      // flush pending telemetry before Demo Player callbacks can trigger annihilateNextPlanet
+      if (systemData.onBeforePhysicsTick) {
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
+        systemData.onBeforePhysicsTick(nextTick);
+      }
 
       // re-read store state in case onBeforePhysicsTick just annihilated the orbited planet
       const tickStoreState = useGameStore.getState();
       const tickAnnihilatedPlanets = tickStoreState.annihilatedPlanets;
 
       // --- Planet Movement Update ---
+      // advance analytical planets first, pack active gravity sources once, then integrate Comets
+      let hasComets = false;
       for (let i = 1; i < planets.length; i++) {
         const p = planets[i];
+        if (p.isComet) {
+          hasComets = true;
+          continue;
+        }
         p.currentAngle = calculatePlanetNextState(
           p,
           sunPos,
@@ -211,6 +316,70 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
           planets,
           tickAnnihilatedPlanets,
         );
+      }
+      const orbitalDebrisPool = systemData.orbitalDebris;
+      const hasOrbitalDebris = orbitalDebrisPool !== undefined && orbitalDebrisPool.activeCount > 0;
+      if (hasComets || hasOrbitalDebris) {
+        populateCometGravitySources(planets, tickAnnihilatedPlanets, _cometGravitySources);
+      }
+      if (hasComets) {
+        for (let i = 1; i < planets.length; i++) {
+          const p = planets[i];
+          if (!p.isComet) {
+            continue;
+          }
+          p.currentAngle = calculatePlanetNextState(
+            p,
+            sunPos,
+            SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
+            tickAnnihilatedPlanets.has(i),
+            planets,
+            tickAnnihilatedPlanets,
+            _cometGravitySources,
+          );
+        }
+      }
+      // advance persistent orbiting debris chunks in lockstep with Comets and active planets
+      if (hasOrbitalDebris && orbitalDebrisPool) {
+        const escapeBoundaryRadius = Math.max(
+          systemData.portalDist * ORBITAL_DEBRIS_ESCAPE_BOUNDARY_MULTIPLIER +
+            ORBITAL_DEBRIS_ESCAPE_BOUNDARY_PADDING,
+          SOLAR_SYSTEM_COMET_MIN_PERIAPSIS + 120,
+        );
+        stepOrbitalDebrisPool(
+          orbitalDebrisPool,
+          sunPos,
+          telemetry.sunRadius,
+          tickStoreState.sunMass,
+          planets,
+          tickAnnihilatedPlanets,
+          _cometGravitySources,
+          escapeBoundaryRadius,
+          SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
+          _orbitalDebrisStepEvents,
+        );
+        if (_orbitalDebrisStepEvents.sunConsumedMass > 0) {
+          useGameStore.getState().addSunMass(_orbitalDebrisStepEvents.sunConsumedMass);
+        }
+        const debrisImpactCount = _orbitalDebrisStepEvents.impactPositionsX.length;
+        if (debrisImpactCount > 0 && systemData.emitAnnihilationDebris) {
+          for (let impactIndex = 0; impactIndex < debrisImpactCount; impactIndex++) {
+            const impactColor = _orbitalDebrisStepEvents.impactColors[impactIndex];
+            systemData.emitAnnihilationDebris(
+              _orbitalDebrisStepEvents.impactPositionsX[impactIndex],
+              _orbitalDebrisStepEvents.impactPositionsY[impactIndex],
+              0,
+              _orbitalDebrisStepEvents.impactVelocitiesX[impactIndex],
+              _orbitalDebrisStepEvents.impactVelocitiesY[impactIndex],
+              _orbitalDebrisStepEvents.impactRadii[impactIndex],
+              Math.PI,
+              impactColor,
+              '#ffffff',
+              'phase1-spark',
+              1.0,
+            );
+          }
+        }
       }
 
       // --- Portal Position Update ---
@@ -260,29 +429,160 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
 
       // --- Sun Growth & Portal Consumption ---
       const currentSunStatus = tickStoreState.sunStatus;
-      isSwallowing = tickStoreState.sunRadius >= systemData.portalDist;
+      let shouldFlushNow = false;
+      isSwallowing = telemetry.sunRadius >= systemData.portalDist;
       if (isSwallowing && !tickStoreState.isPortalAnnihilated && !tickStoreState.isStarting) {
-        tickStoreState.disablePortal();
+        shouldFlushNow = true;
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
+        useGameStore.getState().disablePortal();
       }
       if (currentSunStatus === 'normal' && isSwallowing) {
-        tickStoreState.triggerSupernova(
-          tickStoreState.gameOverReason || 'The sun consumed the system',
+        shouldFlushNow = true;
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
+        useGameStore
+          .getState()
+          .triggerSupernova(tickStoreState.gameOverReason || 'The sun consumed the system');
+      } else if (
+        currentSunStatus !== 'supernova_flash' &&
+        currentSunStatus !== 'remnant' &&
+        !tickStoreState.isStarting &&
+        !tickStoreState.isLoadingLevel &&
+        !tickStoreState.settingsMenuOpen &&
+        !tickStoreState.privacyMenuOpen &&
+        !tickStoreState.creditsMenuOpen
+      ) {
+        // advance authoritative sun radius in the non-reactive holder and batch the store sync
+        const nextSun = computeNextSunRadius(
+          telemetry.sunRadius,
+          tickStoreState.sunGrowthRate,
+          currentSunStatus,
+          tickStoreState.sunSupernovaRadius,
+          SOLAR_SYSTEM_FIXED_PHYSICS_STEP,
         );
-      } else if (currentSunStatus !== 'supernova_flash' && currentSunStatus !== 'remnant') {
-        growSun(SOLAR_SYSTEM_FIXED_PHYSICS_STEP);
+        telemetry.sunRadius = nextSun.radius;
+        telemetry.hasPendingSunUpdate = true;
+        if (nextSun.reachedSupernovaBoundary) {
+          telemetry.reachedSupernovaBoundary = true;
+          shouldFlushNow = true;
+        }
+        if (nextSun.reachedCollapseTarget) {
+          telemetry.reachedCollapseTarget = true;
+          shouldFlushNow = true;
+        }
       }
 
       // sync sun physical radius and mass immediately so Spaceship checks match this exact tick
-      const postGrowthStoreState = useGameStore.getState();
       if (planets[0]?.isSun) {
-        planets[0].radius = postGrowthStoreState.sunRadius;
-        planets[0].atmosphereRadius = postGrowthStoreState.sunRadius;
-        planets[0].crashRadius = postGrowthStoreState.sunRadius;
-        planets[0].mass = postGrowthStoreState.sunMass;
+        planets[0].radius = telemetry.sunRadius;
+        planets[0].atmosphereRadius = telemetry.sunRadius;
+        planets[0].crashRadius = telemetry.sunRadius;
+        planets[0].mass = tickStoreState.sunMass;
+      }
+
+      // resolve celestial-to-celestial collisions in strict lockstep before Spaceship step
+      checkAnnihilationCollisions(
+        planets,
+        tickAnnihilatedPlanets,
+        tickStoreState.annihilatedRings,
+        _collisionResult,
+      );
+      const pairsA = _collisionResult.collisionPairsA;
+      const pairsB = _collisionResult.collisionPairsB;
+      if (pairsA && pairsB && pairsA.length > 0) {
+        for (let pairIndex = 0; pairIndex < pairsA.length; pairIndex++) {
+          const indexA = pairsA[pairIndex];
+          const indexB = pairsB[pairIndex];
+          const bodyA = planets[indexA];
+          const bodyB = planets[indexB];
+          if (!bodyA || !bodyB) {
+            continue;
+          }
+          // spawn persistent orbiting debris chunks from pre-impact Comet–Planet velocities
+          const isCometPlanetCollision =
+            (bodyA.isPlanet === true && bodyB.isComet === true) ||
+            (bodyA.isComet === true && bodyB.isPlanet === true);
+          if (isCometPlanetCollision) {
+            if (!systemData.orbitalDebris) {
+              systemData.orbitalDebris = createOrbitalDebrisPool();
+            }
+            const planetBody = bodyA.isPlanet ? bodyA : bodyB;
+            const cometBody = bodyA.isComet ? bodyA : bodyB;
+            const collisionSeed =
+              (resetCounter + 1) * 100003 + nextTick * 7919 + indexA * 131 + indexB * 17;
+            spawnCollisionOrbitalDebris(
+              systemData.orbitalDebris,
+              planetBody,
+              cometBody,
+              seededRandom(collisionSeed),
+              sunPos,
+              tickStoreState.sunMass,
+            );
+          }
+          computeCollisionImpactKinematics(
+            bodyA.position,
+            bodyA.velocity,
+            bodyA.mass,
+            bodyB.position,
+            bodyB.velocity,
+            bodyB.mass,
+            _celestialImpactVelocityA,
+            _celestialImpactVelocityB,
+            _celestialImpactResult,
+          );
+          if (!bodyA.isSun) {
+            if (!bodyA.impactConeVelocity) {
+              bodyA.impactConeVelocity = new Vector3();
+            }
+            computeCollisionConeVelocity(
+              bodyA.velocity,
+              _celestialImpactVelocityA,
+              _celestialImpactResult.relativeSpeed,
+              bodyA.impactConeVelocity,
+            );
+            bodyA.isCollisionAnnihilation = true;
+            bodyA.velocity.copy(_celestialImpactVelocityA);
+            bodyA.impactDebrisSpeedScale = _celestialImpactResult.impactSpeedScaleA;
+          }
+          if (!bodyB.isSun) {
+            if (!bodyB.impactConeVelocity) {
+              bodyB.impactConeVelocity = new Vector3();
+            }
+            computeCollisionConeVelocity(
+              bodyB.velocity,
+              _celestialImpactVelocityB,
+              _celestialImpactResult.relativeSpeed,
+              bodyB.impactConeVelocity,
+            );
+            bodyB.isCollisionAnnihilation = true;
+            bodyB.velocity.copy(_celestialImpactVelocityB);
+            bodyB.impactDebrisSpeedScale = _celestialImpactResult.impactSpeedScaleB;
+          }
+        }
+      }
+      if (_collisionResult.annihilatedPlanets.length > 0) {
+        for (let index = 0; index < _collisionResult.annihilatedPlanets.length; index++) {
+          const planetIndex = _collisionResult.annihilatedPlanets[index];
+          const body = planets[planetIndex];
+          if (body && body.position.distanceTo(planets[0].position) < telemetry.sunRadius) {
+            useGameStore.getState().addSunMass(body.mass || 0);
+          }
+          disablePlanet(planetIndex);
+        }
+      }
+      if (_collisionResult.annihilatedRings.length > 0) {
+        for (let index = 0; index < _collisionResult.annihilatedRings.length; index++) {
+          disableRings(_collisionResult.annihilatedRings[index]);
+        }
       }
 
       // advance Spaceship physics in strict 1:1 lockstep with planets and sun growth
       systemData.stepSpaceshipPhysics?.(SOLAR_SYSTEM_FIXED_PHYSICS_STEP);
+
+      // flush immediately on sun lifecycle transitions so supernova/collapse events fire on the exact tick
+      if (shouldFlushNow) {
+        flushHighFrequencyTelemetry(systemData, useGameStore.getState());
+        lastTelemetryStoreSyncTimeRef.current = now;
+      }
     }
 
     systemData.physicsAccumulator = accumulator;
@@ -293,6 +593,22 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
 
     // keep wall-clock supernova flash timer outside the fixed-step loop
     const postLoopStoreState = useGameStore.getState();
+    const hasUrgentEvent =
+      postLoopStoreState.gameOver ||
+      postLoopStoreState.isDying ||
+      postLoopStoreState.isFinishing ||
+      postLoopStoreState.levelFinished ||
+      postLoopStoreState.sunStatus === 'supernova_flash';
+
+    if (
+      hasUrgentEvent ||
+      now - lastTelemetryStoreSyncTimeRef.current >=
+        SOLAR_SYSTEM_TELEMETRY_STORE_SYNC_INTERVAL_SECONDS
+    ) {
+      flushHighFrequencyTelemetry(systemData, postLoopStoreState);
+      lastTelemetryStoreSyncTimeRef.current = now;
+    }
+
     if (postLoopStoreState.sunStatus === 'supernova_flash') {
       finishTimerRef.current += delta;
       if (finishTimerRef.current > 1.0) {
@@ -309,36 +625,12 @@ export function useSolarSystemSimulation(systemRef: React.RefObject<SystemRefDat
         currentTimeSeconds - lastPortalStoreSyncTimeRef.current >=
           SOLAR_SYSTEM_PORTAL_STORE_SYNC_INTERVAL_SECONDS
       ) {
-        lastPortalStoreSyncTimeRef.current = currentTimeSeconds;
+        // stagger subsequent portal store syncs by ~1/4 interval (~1 frame at 60 Hz) from culling
+        lastPortalStoreSyncTimeRef.current = !postLoopStoreState.isPortalInitialized
+          ? currentTimeSeconds - SOLAR_SYSTEM_PORTAL_STORE_SYNC_INTERVAL_SECONDS * 0.25
+          : currentTimeSeconds;
         setPortalPosition(systemData.portalPosition);
       }
-    }
-
-    // --- Celestial Collision Detection (Throttled) ---
-    // Note: APP_COLLISION_CHECK_INTERVAL is used here for throttling
-    if (now - lastCollisionCheckRef.current > APP_COLLISION_CHECK_INTERVAL) {
-      const collisionStoreState = useGameStore.getState();
-      const collisionSunRadius = collisionStoreState.sunRadius;
-      checkAnnihilationCollisions(
-        planets,
-        collisionStoreState.annihilatedPlanets,
-        collisionStoreState.annihilatedRings,
-        _collisionResult,
-      );
-      _collisionResult.annihilatedPlanets.forEach((idx: number) => {
-        const p = planets[idx];
-        if (p) {
-          // If swallowed by sun, add its mass to the sun
-          if (p.position.distanceTo(planets[0].position) < collisionSunRadius) {
-            useGameStore.getState().addSunMass(p.mass || 0);
-          }
-        }
-        disablePlanet(idx);
-      });
-      _collisionResult.annihilatedRings.forEach((idx: number) => {
-        disableRings(idx);
-      });
-      lastCollisionCheckRef.current = now;
     }
   }, -4);
 }

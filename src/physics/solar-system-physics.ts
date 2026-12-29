@@ -3,8 +3,16 @@
  * Made with the help of Gemini.
  */
 import { Vector3 } from 'three';
-import type { CelestialBodyData } from '../entities/planet';
 import {
+  ANNIHILATION_DEBRIS_IMPACT_RELATIVE_WEIGHT,
+  ANNIHILATION_DEBRIS_IMPACT_SPEED_REFERENCE,
+  ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MAX,
+  ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MIN,
+} from '../entities/annihilation-debris.config';
+import type { CelestialBodyData } from '../entities/planet';
+import { SHOCKWAVE_COLLISION_RELATIVE_SPEED_WEIGHT } from '../entities/shockwave.config';
+import {
+  SOLAR_SYSTEM_COLLISION_TANGENTIAL_BLEND,
   SOLAR_SYSTEM_COMET_MIN_PERIAPSIS,
   SOLAR_SYSTEM_COMET_PLANET_GRAVITY_FACTOR,
   SOLAR_SYSTEM_COMET_SUN_GRAVITY_FACTOR,
@@ -30,11 +38,253 @@ const _predictPlanetPosition = new Vector3();
 const _predictPlanetVelocity = new Vector3();
 
 /**
+ * Result of advancing the fixed-timestep physics accumulator for a rendered frame
+ */
+export interface PhysicsAccumulatorStepResult {
+  /** number of fixed physics steps to execute on this frame */
+  stepCount: number;
+  /** unconsumed physics-time remainder carried into the next frame */
+  remainingAccumulator: number;
+}
+
+/**
+ * Advances a fixed-timestep accumulator with spiral-of-death backlog protection
+ *
+ * When a frame hitch causes more than `maxSteps` pending steps with at least one full step
+ * left over, the unconsumed backlog is dropped (`remainingAccumulator = 0`) so the simulation
+ * slows down cleanly instead of accumulating permanent lag.
+ * @param accumulator - unconsumed physics seconds carried from the previous frame
+ * @param frameDelta - physics seconds elapsed during the current rendered frame
+ * @param step - fixed physics integration step size in seconds
+ * @param maxSteps - maximum number of fixed steps allowed in a single frame
+ */
+export function advancePhysicsAccumulator(
+  accumulator: number,
+  frameDelta: number,
+  step: number,
+  maxSteps: number,
+): PhysicsAccumulatorStepResult {
+  const safeAccumulator = Number.isFinite(accumulator) && accumulator > 0 ? accumulator : 0;
+  const safeFrameDelta = Number.isFinite(frameDelta) && frameDelta > 0 ? frameDelta : 0;
+  if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(maxSteps) || maxSteps <= 0) {
+    return { stepCount: 0, remainingAccumulator: safeAccumulator };
+  }
+
+  const totalTime = safeAccumulator + safeFrameDelta;
+  const rawStepCount = Math.floor(totalTime / step);
+  if (rawStepCount < maxSteps) {
+    return {
+      stepCount: rawStepCount,
+      remainingAccumulator: totalTime - rawStepCount * step,
+    };
+  }
+
+  const cappedSteps = Math.floor(maxSteps);
+  const leftoverTime = totalTime - cappedSteps * step;
+  return {
+    stepCount: cappedSteps,
+    // drop excess backlog when the step cap is hit with a full step still pending
+    remainingAccumulator: leftoverTime >= step ? 0 : leftoverTime,
+  };
+}
+
+/**
  * Result of an Annihilation check between celestial bodies
  */
 export interface AnnihilationResult {
   annihilatedPlanets: number[];
   annihilatedRings: number[];
+  /** optional parallel list of first body indices for direct body-body collisions */
+  collisionPairsA?: number[];
+  /** optional parallel list of second body indices for direct body-body collisions */
+  collisionPairsB?: number[];
+}
+
+/**
+ * Output container populated by computeCollisionImpactKinematics without heap allocations
+ */
+export interface CollisionImpactResult {
+  /** debris ejection speed multiplier for body A scaled by relative impact speed and mass ratio */
+  impactSpeedScaleA: number;
+  /** debris ejection speed multiplier for body B scaled by relative impact speed and mass ratio */
+  impactSpeedScaleB: number;
+  /** magnitude of pre-impact relative velocity between the two bodies */
+  relativeSpeed: number;
+}
+
+/**
+ * Computes mass-weighted post-impact velocities and debris energy multipliers for a collision
+ *
+ * Strictly conserves total linear momentum in both XY axes: the normal axis along the line of
+ * centers merges completely to center-of-mass velocity (inelastic impact), while the tangential
+ * axis blends toward center-of-mass velocity by SOLAR_SYSTEM_COLLISION_TANGENTIAL_BLEND so
+ * glancing hits retain realistic shear.
+ * Performance: Mutates outVelocityA, outVelocityB, and outResult in place with zero allocations.
+ * @param positionA - world position of body A
+ * @param velocityA - pre-impact world velocity of body A
+ * @param massA - mass of body A
+ * @param positionB - world position of body B
+ * @param velocityB - pre-impact world velocity of body B
+ * @param massB - mass of body B
+ * @param outVelocityA - output vector populated with post-impact velocity of body A
+ * @param outVelocityB - output vector populated with post-impact velocity of body B
+ * @param outResult - output container populated with relative speed and debris scale multipliers
+ */
+export function computeCollisionImpactKinematics(
+  positionA: Vector3,
+  velocityA: Vector3,
+  massA: number,
+  positionB: Vector3,
+  velocityB: Vector3,
+  massB: number,
+  outVelocityA: Vector3,
+  outVelocityB: Vector3,
+  outResult: CollisionImpactResult,
+): void {
+  const safeMassA = Number.isFinite(massA) && massA > 0 ? massA : 0;
+  const safeMassB = Number.isFinite(massB) && massB > 0 ? massB : 0;
+  const totalMass = safeMassA + safeMassB;
+
+  if (totalMass <= 0) {
+    outVelocityA.copy(velocityA);
+    outVelocityB.copy(velocityB);
+    outResult.relativeSpeed = Math.hypot(velocityA.x - velocityB.x, velocityA.y - velocityB.y);
+    outResult.impactSpeedScaleA = 1.0;
+    outResult.impactSpeedScaleB = 1.0;
+    return;
+  }
+
+  // compute center-of-mass velocity shared by the inelastic normal component
+  const centerOfMassVelocityX = (safeMassA * velocityA.x + safeMassB * velocityB.x) / totalMass;
+  const centerOfMassVelocityY = (safeMassA * velocityA.y + safeMassB * velocityB.y) / totalMass;
+
+  // compute relative impact speed for debris energy scaling
+  const relativeVelocityX = velocityA.x - velocityB.x;
+  const relativeVelocityY = velocityA.y - velocityB.y;
+  const relativeSpeed = Math.hypot(relativeVelocityX, relativeVelocityY);
+
+  // compute collision normal pointing from body A to body B
+  const deltaX = positionB.x - positionA.x;
+  const deltaY = positionB.y - positionA.y;
+  const distanceSquared = deltaX * deltaX + deltaY * deltaY;
+
+  if (distanceSquared <= 1e-6) {
+    // coincident centers fall back to pure inelastic center-of-mass velocity
+    outVelocityA.set(centerOfMassVelocityX, centerOfMassVelocityY, 0);
+    outVelocityB.set(centerOfMassVelocityX, centerOfMassVelocityY, 0);
+  } else {
+    const inverseDistance = 1.0 / Math.sqrt(distanceSquared);
+    const normalX = deltaX * inverseDistance;
+    const normalY = deltaY * inverseDistance;
+    const tangentX = -normalY;
+    const tangentY = normalX;
+
+    // project center-of-mass velocity onto the collision basis
+    const centerOfMassNormal = centerOfMassVelocityX * normalX + centerOfMassVelocityY * normalY;
+    const centerOfMassTangent = centerOfMassVelocityX * tangentX + centerOfMassVelocityY * tangentY;
+
+    // preserve partial tangential shear on glancing impacts while keeping momentum conserved
+    const retainTangentFactor = 1.0 - SOLAR_SYSTEM_COLLISION_TANGENTIAL_BLEND;
+    const tangentA = velocityA.x * tangentX + velocityA.y * tangentY;
+    const tangentB = velocityB.x * tangentX + velocityB.y * tangentY;
+    const nextTangentA =
+      centerOfMassTangent + (tangentA - centerOfMassTangent) * retainTangentFactor;
+    const nextTangentB =
+      centerOfMassTangent + (tangentB - centerOfMassTangent) * retainTangentFactor;
+
+    outVelocityA.set(
+      normalX * centerOfMassNormal + tangentX * nextTangentA,
+      normalY * centerOfMassNormal + tangentY * nextTangentA,
+      0,
+    );
+    outVelocityB.set(
+      normalX * centerOfMassNormal + tangentX * nextTangentB,
+      normalY * centerOfMassNormal + tangentY * nextTangentB,
+      0,
+    );
+  }
+
+  // scale debris ejection speed by normalized relative impact speed and opponent mass fraction
+  const normalizedRelativeSpeed = relativeSpeed / ANNIHILATION_DEBRIS_IMPACT_SPEED_REFERENCE;
+  const rawScaleA =
+    1.0 +
+    (normalizedRelativeSpeed - 0.5) *
+      ANNIHILATION_DEBRIS_IMPACT_RELATIVE_WEIGHT *
+      (safeMassB / totalMass) *
+      2.0;
+  const rawScaleB =
+    1.0 +
+    (normalizedRelativeSpeed - 0.5) *
+      ANNIHILATION_DEBRIS_IMPACT_RELATIVE_WEIGHT *
+      (safeMassA / totalMass) *
+      2.0;
+
+  outResult.relativeSpeed = relativeSpeed;
+  outResult.impactSpeedScaleA = Math.max(
+    ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MIN,
+    Math.min(ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MAX, rawScaleA),
+  );
+  outResult.impactSpeedScaleB = Math.max(
+    ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MIN,
+    Math.min(ANNIHILATION_DEBRIS_IMPACT_SPEED_SCALE_MAX, rawScaleB),
+  );
+}
+
+/**
+ * Computes effective cone velocity blending pre-collision motion and impact deflection
+ *
+ * Preserves the object's pre-collision speed boosted by relative impact energy so collisions
+ * against much heavier bodies (Planets or the Sun) do not collapse the mist cone into a slow
+ * stub. Direction blends smoothly toward the post-impact velocity when deflected.
+ * Performance: Mutates outConeVelocity in place with zero heap allocations.
+ * @param preVelocity - body world velocity immediately before collision
+ * @param postVelocity - mass-weighted body world velocity immediately after collision
+ * @param relativeSpeed - magnitude of pre-impact relative velocity between colliding bodies
+ * @param outConeVelocity - output vector populated with effective cone direction and speed
+ */
+export function computeCollisionConeVelocity(
+  preVelocity: Vector3,
+  postVelocity: Vector3,
+  relativeSpeed: number,
+  outConeVelocity: Vector3,
+): void {
+  const preSpeed = Math.hypot(preVelocity.x, preVelocity.y);
+  const postSpeed = Math.hypot(postVelocity.x, postVelocity.y);
+  const effectiveSpeed =
+    Math.max(preSpeed, postSpeed) +
+    Math.max(0, relativeSpeed) * SHOCKWAVE_COLLISION_RELATIVE_SPEED_WEIGHT;
+
+  if (effectiveSpeed <= 1e-4) {
+    outConeVelocity.set(0, 0, 0);
+    return;
+  }
+
+  let directionX = 0;
+  let directionY = 0;
+  if (preSpeed > 1e-4 && postSpeed > 1e-4) {
+    // weight direction toward post-impact trajectory when the body retains significant momentum
+    const postWeight = postSpeed / (postSpeed + preSpeed);
+    const preWeight = 1.0 - postWeight;
+    directionX = (preVelocity.x / preSpeed) * preWeight + (postVelocity.x / postSpeed) * postWeight;
+    directionY = (preVelocity.y / preSpeed) * preWeight + (postVelocity.y / postSpeed) * postWeight;
+  } else if (postSpeed > 1e-4) {
+    directionX = postVelocity.x / postSpeed;
+    directionY = postVelocity.y / postSpeed;
+  } else if (preSpeed > 1e-4) {
+    directionX = preVelocity.x / preSpeed;
+    directionY = preVelocity.y / preSpeed;
+  }
+
+  const directionLength = Math.hypot(directionX, directionY);
+  if (directionLength > 1e-4) {
+    outConeVelocity.set(
+      (directionX / directionLength) * effectiveSpeed,
+      (directionY / directionLength) * effectiveSpeed,
+      0,
+    );
+  } else {
+    outConeVelocity.set(0, 0, 0);
+  }
 }
 
 /**
@@ -292,6 +542,70 @@ export function configureInterstellarCometPass(
 }
 
 /**
+ * Pre-allocated flat Float64Array of active planet gravity sources for Comet integration
+ *
+ * Uses four Float64 entries per body (`positionX`, `positionY`, `mass`, `softeningRadiusSquared`)
+ * to match JavaScript number arithmetic bit-for-bit without `Set.has` lookups in inner loops.
+ */
+export interface CometGravitySources {
+  /** packed source array containing 4 Float64 values per active planet */
+  data: Float64Array;
+  /** number of active planet entries currently populated in `data` */
+  count: number;
+}
+
+/** number of Float64 entries stored per active planet in `CometGravitySources.data` */
+const COMET_GRAVITY_SOURCE_STRIDE = 4;
+
+/**
+ * Allocates a reusable `CometGravitySources` buffer
+ * @param initialCapacity - initial number of active planet slots to reserve
+ */
+export function createCometGravitySources(initialCapacity: number = 32): CometGravitySources {
+  const safeCapacity = Math.max(1, Math.floor(initialCapacity));
+  return {
+    data: new Float64Array(safeCapacity * COMET_GRAVITY_SOURCE_STRIDE),
+    count: 0,
+  };
+}
+
+/**
+ * Populates a flat `CometGravitySources` list with active non-dormant planets
+ *
+ * Preserves the exact iteration order of `allBodies` so Comet acceleration summation
+ * stays bit-identical to scanning `allBodies` directly.
+ * @param allBodies - full celestial body array for the current level
+ * @param annihilatedPlanets - optional set of annihilated planet indices excluded from gravity
+ * @param outSources - reusable target container mutated in place
+ */
+export function populateCometGravitySources(
+  allBodies: CelestialBodyData[],
+  annihilatedPlanets: Set<number> | undefined,
+  outSources: CometGravitySources,
+): void {
+  let activeCount = 0;
+  for (let bodyIndex = 0; bodyIndex < allBodies.length; bodyIndex++) {
+    const body = allBodies[bodyIndex];
+    if (!body.isPlanet || body.isDormant || annihilatedPlanets?.has(bodyIndex)) {
+      continue;
+    }
+    const writeOffset = activeCount * COMET_GRAVITY_SOURCE_STRIDE;
+    if (writeOffset + COMET_GRAVITY_SOURCE_STRIDE > outSources.data.length) {
+      const grownData = new Float64Array(outSources.data.length * 2);
+      grownData.set(outSources.data);
+      outSources.data = grownData;
+    }
+    const softeningRadius = body.radius * SOLAR_SYSTEM_GRAVITY_SOFTENING_FACTOR;
+    outSources.data[writeOffset] = body.position.x;
+    outSources.data[writeOffset + 1] = body.position.y;
+    outSources.data[writeOffset + 2] = body.mass;
+    outSources.data[writeOffset + 3] = softeningRadius * softeningRadius;
+    activeCount++;
+  }
+  outSources.count = activeCount;
+}
+
+/**
  * Computes total Newtonian XY gravitational acceleration acting on a Comet from the Sun and active planets
  *
  * Uses exact inverse-square gravity for the Sun so unperturbed two-body orbits do not precess,
@@ -304,6 +618,7 @@ export function configureInterstellarCometPass(
  * @param allBodies - Optional array of celestial bodies containing active planets
  * @param annihilatedPlanets - Optional set of annihilated planet indices excluded from gravity
  * @param outAcceleration - Output vector populated with XY acceleration
+ * @param gravitySources - Optional pre-filtered flat planet gravity source buffer for hot loops
  */
 export function computeCometGravityAcceleration(
   cometPositionX: number,
@@ -313,6 +628,7 @@ export function computeCometGravityAcceleration(
   allBodies: CelestialBodyData[] | undefined,
   annihilatedPlanets: Set<number> | undefined,
   outAcceleration: Vector3,
+  gravitySources?: CometGravitySources,
 ): void {
   // start with exact inverse-square gravity from the central Sun
   const sunDeltaX = sunPosition.x - cometPositionX;
@@ -324,31 +640,53 @@ export function computeCometGravityAcceleration(
   let accelerationY = (sunDeltaY / sunDistance) * sunAccelerationMagnitude;
 
   // add softened Newtonian pull from every active non-dormant planet
-  if (allBodies && SOLAR_SYSTEM_COMET_PLANET_GRAVITY_FACTOR > 0) {
-    for (let bodyIndex = 0; bodyIndex < allBodies.length; bodyIndex++) {
-      const body = allBodies[bodyIndex];
-      if (!body.isPlanet || body.isDormant || annihilatedPlanets?.has(bodyIndex)) {
-        continue;
+  if (SOLAR_SYSTEM_COMET_PLANET_GRAVITY_FACTOR > 0) {
+    if (gravitySources) {
+      const sourceData = gravitySources.data;
+      for (let sourceIndex = 0; sourceIndex < gravitySources.count; sourceIndex++) {
+        const offset = sourceIndex * COMET_GRAVITY_SOURCE_STRIDE;
+        const deltaX = sourceData[offset] - cometPositionX;
+        const deltaY = sourceData[offset + 1] - cometPositionY;
+        const distanceSquared = deltaX * deltaX + deltaY * deltaY;
+        if (distanceSquared < 1e-6) {
+          continue;
+        }
+        const softenedDistanceSquared = Math.max(distanceSquared + sourceData[offset + 3], 0.5);
+        const distance = Math.sqrt(distanceSquared);
+        const accelerationMagnitude =
+          (SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT *
+            sourceData[offset + 2] *
+            SOLAR_SYSTEM_COMET_PLANET_GRAVITY_FACTOR) /
+          softenedDistanceSquared;
+        accelerationX += (deltaX / distance) * accelerationMagnitude;
+        accelerationY += (deltaY / distance) * accelerationMagnitude;
       }
-      const deltaX = body.position.x - cometPositionX;
-      const deltaY = body.position.y - cometPositionY;
-      const distanceSquared = deltaX * deltaX + deltaY * deltaY;
-      if (distanceSquared < 1e-6) {
-        continue;
+    } else if (allBodies) {
+      for (let bodyIndex = 0; bodyIndex < allBodies.length; bodyIndex++) {
+        const body = allBodies[bodyIndex];
+        if (!body.isPlanet || body.isDormant || annihilatedPlanets?.has(bodyIndex)) {
+          continue;
+        }
+        const deltaX = body.position.x - cometPositionX;
+        const deltaY = body.position.y - cometPositionY;
+        const distanceSquared = deltaX * deltaX + deltaY * deltaY;
+        if (distanceSquared < 1e-6) {
+          continue;
+        }
+        const softeningRadius = body.radius * SOLAR_SYSTEM_GRAVITY_SOFTENING_FACTOR;
+        const softenedDistanceSquared = Math.max(
+          distanceSquared + softeningRadius * softeningRadius,
+          0.5,
+        );
+        const distance = Math.sqrt(distanceSquared);
+        const accelerationMagnitude =
+          (SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT *
+            body.mass *
+            SOLAR_SYSTEM_COMET_PLANET_GRAVITY_FACTOR) /
+          softenedDistanceSquared;
+        accelerationX += (deltaX / distance) * accelerationMagnitude;
+        accelerationY += (deltaY / distance) * accelerationMagnitude;
       }
-      const softeningRadius = body.radius * SOLAR_SYSTEM_GRAVITY_SOFTENING_FACTOR;
-      const softenedDistanceSquared = Math.max(
-        distanceSquared + softeningRadius * softeningRadius,
-        0.5,
-      );
-      const distance = Math.sqrt(distanceSquared);
-      const accelerationMagnitude =
-        (SOLAR_SYSTEM_GRAVITATIONAL_CONSTANT *
-          body.mass *
-          SOLAR_SYSTEM_COMET_PLANET_GRAVITY_FACTOR) /
-        softenedDistanceSquared;
-      accelerationX += (deltaX / distance) * accelerationMagnitude;
-      accelerationY += (deltaY / distance) * accelerationMagnitude;
     }
   }
 
@@ -367,6 +705,7 @@ export function computeCometGravityAcceleration(
  * @param segmentCount - Maximum number of forward segments to integrate
  * @param durationSeconds - Total physics lookahead duration in seconds
  * @param outPointsXY - Pre-allocated Float32Array of length >= (segmentCount + 1) * 2
+ * @param sunGravityScale - Optional multiplier scaling the Sun's pull (used by orbital debris)
  */
 export function predictCometTrajectory(
   comet: CelestialBodyData,
@@ -375,6 +714,7 @@ export function predictCometTrajectory(
   segmentCount: number,
   durationSeconds: number,
   outPointsXY: Float32Array,
+  sunGravityScale: number = 1.0,
 ): number {
   const sunBody = allBodies[0];
   if (!sunBody || segmentCount <= 0 || durationSeconds <= 0) {
@@ -383,7 +723,8 @@ export function predictCometTrajectory(
 
   const sunPosition = sunBody.position;
   const sunMass = sunBody.isSun ? sunBody.mass : PHYSICS_SUN_MASS;
-  const sunGravityParameter = getCometSunGravitationalParameter(sunMass);
+  const sunGravityParameter =
+    getCometSunGravitationalParameter(sunMass) * Math.max(0, sunGravityScale);
   const sunCollisionRadius = sunBody.radius + comet.radius;
   const sunCollisionRadiusSquared = sunCollisionRadius * sunCollisionRadius;
 
@@ -535,7 +876,11 @@ export function predictCometTrajectory(
 }
 
 /**
- * detects collisions between celestial bodies.
+ * Detects collisions between celestial bodies and optionally records direct body-body pairs
+ * @param planets - array of celestial bodies in the solar system
+ * @param annihilatedPlanets - set of already Annihilated body indices
+ * @param annihilatedRings - set of already Annihilated ring indices
+ * @param outResult - reusable result container mutated in place
  */
 export function checkAnnihilationCollisions(
   planets: CelestialBodyData[],
@@ -545,28 +890,50 @@ export function checkAnnihilationCollisions(
 ): void {
   outResult.annihilatedPlanets.length = 0;
   outResult.annihilatedRings.length = 0;
+  if (outResult.collisionPairsA) {
+    outResult.collisionPairsA.length = 0;
+  }
+  if (outResult.collisionPairsB) {
+    outResult.collisionPairsB.length = 0;
+  }
 
   for (let i = 0; i < planets.length; i++) {
-    for (let j = i + 1; j < planets.length; j++) {
-      const p1 = planets[i];
-      const p2 = planets[j];
-      const distSq = p1.position.distanceToSquared(p2.position);
+    const p1 = planets[i];
+    let p1Active =
+      !p1.isDormant && !annihilatedPlanets.has(i) && !outResult.annihilatedPlanets.includes(i);
+    let p1RingActive =
+      p1.hasRings && !annihilatedRings.has(i) && !outResult.annihilatedRings.includes(i);
 
-      const p1Active =
-        !p1.isDormant && !annihilatedPlanets.has(i) && !outResult.annihilatedPlanets.includes(i);
+    if (!p1Active && !p1RingActive) {
+      continue;
+    }
+
+    const p1Radius = p1.radius;
+    const p1RingOuterRadius = p1.ringOuterRadius || 0;
+
+    for (let j = i + 1; j < planets.length; j++) {
+      const p2 = planets[j];
       const p2Active =
         !p2.isDormant && !annihilatedPlanets.has(j) && !outResult.annihilatedPlanets.includes(j);
-      const p1RingActive =
-        p1.hasRings && !annihilatedRings.has(i) && !outResult.annihilatedRings.includes(i);
       const p2RingActive =
         p2.hasRings && !annihilatedRings.has(j) && !outResult.annihilatedRings.includes(j);
 
-      const p1Radius = p1.radius;
+      if (!p2Active && !p2RingActive) {
+        continue;
+      }
+
+      const distSq = p1.position.distanceToSquared(p2.position);
       const p2Radius = p2.radius;
+      const p2RingOuterRadius = p2.ringOuterRadius || 0;
 
       if (p1Active && p2Active && distSq < (p1Radius + p2Radius) * (p1Radius + p2Radius)) {
+        if (outResult.collisionPairsA && outResult.collisionPairsB) {
+          outResult.collisionPairsA.push(i);
+          outResult.collisionPairsB.push(j);
+        }
         if (!p1.isSun && !outResult.annihilatedPlanets.includes(i)) {
           outResult.annihilatedPlanets.push(i);
+          p1Active = false;
         }
         if (!p2.isSun && !outResult.annihilatedPlanets.includes(j)) {
           outResult.annihilatedPlanets.push(j);
@@ -576,22 +943,24 @@ export function checkAnnihilationCollisions(
       if (
         p1Active &&
         p2RingActive &&
-        distSq < (p1Radius + (p2.ringOuterRadius || 0)) * (p1Radius + (p2.ringOuterRadius || 0))
+        distSq < (p1Radius + p2RingOuterRadius) * (p1Radius + p2RingOuterRadius)
       ) {
         if (!outResult.annihilatedRings.includes(j)) {
           outResult.annihilatedRings.push(j);
         }
         if (!p1.isSun && !outResult.annihilatedPlanets.includes(i)) {
           outResult.annihilatedPlanets.push(i);
+          p1Active = false;
         }
       }
       if (
         p2Active &&
         p1RingActive &&
-        distSq < (p2Radius + (p1.ringOuterRadius || 0)) * (p2Radius + (p1.ringOuterRadius || 0))
+        distSq < (p2Radius + p1RingOuterRadius) * (p2Radius + p1RingOuterRadius)
       ) {
         if (!outResult.annihilatedRings.includes(i)) {
           outResult.annihilatedRings.push(i);
+          p1RingActive = false;
         }
         if (!p2.isSun && !outResult.annihilatedPlanets.includes(j)) {
           outResult.annihilatedPlanets.push(j);
@@ -601,16 +970,19 @@ export function checkAnnihilationCollisions(
       if (
         p1RingActive &&
         p2RingActive &&
-        distSq <
-          ((p1.ringOuterRadius || 0) + (p2.ringOuterRadius || 0)) *
-            ((p1.ringOuterRadius || 0) + (p2.ringOuterRadius || 0))
+        distSq < (p1RingOuterRadius + p2RingOuterRadius) * (p1RingOuterRadius + p2RingOuterRadius)
       ) {
         if (!outResult.annihilatedRings.includes(i)) {
           outResult.annihilatedRings.push(i);
+          p1RingActive = false;
         }
         if (!outResult.annihilatedRings.includes(j)) {
           outResult.annihilatedRings.push(j);
         }
+      }
+
+      if (!p1Active && !p1RingActive) {
+        break;
       }
     }
   }
@@ -628,6 +1000,7 @@ export function checkAnnihilationCollisions(
  * @param isAnnihilated - Whether this body has been Annihilated and should remain frozen
  * @param allBodies - Optional full celestial body array used for Comet gravity
  * @param annihilatedPlanets - Optional set of annihilated planet indices excluded from gravity
+ * @param gravitySources - Optional pre-filtered flat planet gravity source buffer for hot loops
  */
 export function calculatePlanetNextState(
   planet: CelestialBodyData,
@@ -636,6 +1009,7 @@ export function calculatePlanetNextState(
   isAnnihilated: boolean = false,
   allBodies?: CelestialBodyData[],
   annihilatedPlanets?: Set<number>,
+  gravitySources?: CometGravitySources,
 ) {
   if (isAnnihilated) {
     return planet.currentAngle || 0;
@@ -668,6 +1042,7 @@ export function calculatePlanetNextState(
         allBodies,
         annihilatedPlanets,
         _cometAcceleration,
+        gravitySources,
       );
 
       // symplectic Euler step preserves orbital energy far better than explicit Euler

@@ -5,6 +5,7 @@ import { useRef } from 'react';
 import type { MeshBasicMaterial } from 'three';
 import { Color, MathUtils, type Mesh, type PointLight, ShaderMaterial } from 'three';
 import { APP_SUN_POS } from '../app.config';
+import type { SystemRefData } from '../entities/solar-system';
 import { SUN_CORE_SIZE, SUN_GLOW_LAYERS, SUN_LIGHT } from '../entities/sun.config';
 import { useGameStore } from '../store';
 
@@ -23,17 +24,24 @@ export interface UseSunEffectsProps {
   coreRef: React.RefObject<Mesh | null>;
   glowRefs: React.RefObject<(Mesh | null)[]>;
   sunColorScale: Scale;
+  systemRef?: React.RefObject<SystemRefData>;
 }
 
 /**
  * Manages the visual state and growth presentation of the central sun
  *
- * It syncs the store's sunRadius to the 3d model scale and point light distance,
- * updates procedural shader uniforms (time/color), and handles expansion-based
- * color transitions.
- * @param props - hook properties including geometry refs and color scale
+ * It syncs the authoritative sunRadius (interpolated per frame from `systemRef` when available,
+ * falling back to the store) to the 3d model scale and point light distance, updates procedural
+ * shader uniforms (time/color), and handles expansion-based color transitions.
+ * @param props - hook properties including geometry refs, color scale, and optional system ref
  */
-export function useSunEffects({ lightRef, coreRef, glowRefs, sunColorScale }: UseSunEffectsProps) {
+export function useSunEffects({
+  lightRef,
+  coreRef,
+  glowRefs,
+  sunColorScale,
+  systemRef,
+}: UseSunEffectsProps) {
   const visualRadiusRef = useRef<number>(0);
   const resetCounter = useGameStore((s) => s.resetCounter);
   const prevResetCounterRef = useRef(resetCounter);
@@ -46,13 +54,31 @@ export function useSunEffects({ lightRef, coreRef, glowRefs, sunColorScale }: Us
 
     // Access store directly to avoid re-renders
     const {
-      sunRadius,
+      sunRadius: storeSunRadius,
       lastPlanetDist,
       sunRemnant,
       sunStatus,
       portalPosition,
       isPortalInitialized,
     } = useGameStore.getState();
+
+    // prefer live interpolated sunRadius from the non-reactive holder so growth stays smooth at full FPS
+    const systemData = systemRef?.current;
+    const telemetry = systemData?.highFrequencyTelemetry;
+    let sunRadius = storeSunRadius;
+    if (telemetry) {
+      const liveSunRadius = telemetry.sunRadius;
+      const physicsAlpha = systemData.physicsAlpha ?? 1;
+      if (
+        systemData.isFixedTimestepDriven &&
+        typeof telemetry.previousSunRadius === 'number' &&
+        physicsAlpha < 1
+      ) {
+        sunRadius = MathUtils.lerp(telemetry.previousSunRadius, liveSunRadius, physicsAlpha);
+      } else {
+        sunRadius = liveSunRadius;
+      }
+    }
 
     // Reset visual radius instantly on level change or game reset
     if (resetCounter !== prevResetCounterRef.current) {
@@ -93,8 +119,14 @@ export function useSunEffects({ lightRef, coreRef, glowRefs, sunColorScale }: Us
     const displayRadius = visualRadiusRef.current;
 
     // scale sun color against the portal's live distance from the sun when initialized
+    const activePortalPosition =
+      (systemData?.portalPosition?.lengthSq() ?? 0) > 0
+        ? systemData?.portalPosition
+        : portalPosition;
     const livePortalDistance =
-      isPortalInitialized && portalPosition ? portalPosition.distanceTo(APP_SUN_POS) : 0;
+      isPortalInitialized && activePortalPosition
+        ? activePortalPosition.distanceTo(APP_SUN_POS)
+        : 0;
     const effectivePortalDistance = livePortalDistance > 0 ? livePortalDistance : lastPlanetDist;
     const percent = Math.min(100, (sunRadius / effectivePortalDistance) * 100);
     let colorHex = getSunColor(percent, sunColorScale);
@@ -141,6 +173,8 @@ export function useSunEffects({ lightRef, coreRef, glowRefs, sunColorScale }: Us
       if (coreRef.current.material instanceof ShaderMaterial) {
         coreRef.current.material.uniforms.uColor.value.copy(threeColor);
         coreRef.current.material.uniforms.time.value = time;
+      } else if (coreRef.current.material && 'color' in coreRef.current.material) {
+        (coreRef.current.material as MeshBasicMaterial).color.copy(threeColor);
       }
     }
 

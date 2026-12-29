@@ -273,6 +273,25 @@ export interface GameState {
   addDistance: (distance: number) => void;
   /** applies time-based score penalty */
   tickTime: (deltaTime: number) => void;
+  /** batches per-tick velocity, sun distance, travel distance, and time penalty into one state update */
+  updateSpaceshipTelemetry: (
+    velocity: number,
+    distToSun: number,
+    distanceDelta: number,
+    deltaTime: number,
+  ) => void;
+  /** flushes authoritative sun state and batched Spaceship telemetry into the store in a single notification */
+  syncSimulationTelemetry: (
+    sunRadius: number,
+    hasSunUpdate: boolean,
+    reachedSupernovaBoundary: boolean,
+    reachedCollapseTarget: boolean,
+    velocity: number,
+    distToSun: number,
+    distanceDelta: number,
+    telemetryDt: number,
+    hasTelemetry: boolean,
+  ) => void;
   /** calculates sun expansion for the frame */
   growSun: (dt: number) => void;
   /** updates sun status */
@@ -318,6 +337,68 @@ export interface GameState {
 }
 
 // --- Action Logic Functions ---
+
+/** shared frozen sentinel returned by no-op action handlers so Zustand skips notifications without allocations */
+const EMPTY_PATCH: Partial<GameState> = Object.freeze({});
+
+/**
+ * Computes the next sun radius for a single physics step without mutating store state
+ * @param currentRadius - current physical sun radius
+ * @param sunGrowthRate - level-scaled exponential sun growth rate
+ * @param sunStatus - current lifecycle state of the sun
+ * @param sunSupernovaRadius - target radius triggering supernova flash
+ * @param deltaTime - elapsed physics time step in seconds
+ */
+export function computeNextSunRadius(
+  currentRadius: number,
+  sunGrowthRate: number,
+  sunStatus: SunStatus,
+  sunSupernovaRadius: number,
+  deltaTime: number,
+): { radius: number; reachedSupernovaBoundary: boolean; reachedCollapseTarget: boolean } {
+  if (sunStatus === 'collapsing') {
+    const collapseTarget = SUN_CORE_SIZE * 0.1;
+    // extremely fast exponential collapse: 1000x smaller every 0.2s game time
+    const newRadius = currentRadius * 0.001 ** (deltaTime * 50.0);
+    if (newRadius <= collapseTarget) {
+      return {
+        radius: collapseTarget,
+        reachedSupernovaBoundary: false,
+        reachedCollapseTarget: true,
+      };
+    }
+    return {
+      radius: newRadius,
+      reachedSupernovaBoundary: false,
+      reachedCollapseTarget: false,
+    };
+  }
+
+  if (sunStatus === 'normal' || sunStatus === 'supernova_expanding') {
+    const exponentialRadius = currentRadius * (1 + sunGrowthRate) ** deltaTime;
+    // cap radial expansion speed below the Spaceship velocity cap so every level remains outrunnable
+    const maxCappedRadius = currentRadius + DIFFICULTY_SUN_GROWTH.maxRadialSpeed * deltaTime;
+    const newRadius = Math.min(exponentialRadius, maxCappedRadius);
+    if (newRadius >= sunSupernovaRadius) {
+      return {
+        radius: sunSupernovaRadius,
+        reachedSupernovaBoundary: true,
+        reachedCollapseTarget: false,
+      };
+    }
+    return {
+      radius: newRadius,
+      reachedSupernovaBoundary: false,
+      reachedCollapseTarget: false,
+    };
+  }
+
+  return {
+    radius: currentRadius,
+    reachedSupernovaBoundary: false,
+    reachedCollapseTarget: false,
+  };
+}
 
 /**
  * Builds the state for a fresh mission that starts at a given level.
@@ -514,7 +595,7 @@ const applyOrbitCapture = (
         : {}),
     };
   }
-  return {};
+  return EMPTY_PATCH;
 };
 
 /**
@@ -522,7 +603,7 @@ const applyOrbitCapture = (
  */
 const annihilatePlanet = (state: GameState, index: number): Partial<GameState> => {
   if (state.annihilatedPlanets.has(index)) {
-    return {};
+    return EMPTY_PATCH;
   }
   const nextAnnihilated = new Set(state.annihilatedPlanets);
   nextAnnihilated.add(index);
@@ -539,7 +620,7 @@ const annihilatePlanet = (state: GameState, index: number): Partial<GameState> =
  */
 const annihilateRings = (state: GameState, index: number): Partial<GameState> => {
   if (state.annihilatedRings.has(index)) {
-    return {};
+    return EMPTY_PATCH;
   }
   const nextAnnihilatedRings = new Set(state.annihilatedRings);
   nextAnnihilatedRings.add(index);
@@ -561,7 +642,7 @@ const annihilateNext = (state: GameState, targetPlanetIndex?: number): Partial<G
       targetPlanetIndex > state.totalPlanets ||
       state.annihilatedPlanets.has(targetPlanetIndex)
     ) {
-      return {};
+      return EMPTY_PATCH;
     }
     resolvedTargetIndex = targetPlanetIndex;
   } else {
@@ -575,7 +656,7 @@ const annihilateNext = (state: GameState, targetPlanetIndex?: number): Partial<G
   }
 
   if (resolvedTargetIndex === null) {
-    return {};
+    return EMPTY_PATCH;
   }
 
   // annihilate the targeted planet and all skipped planets closer to the sun
@@ -613,7 +694,7 @@ const applyDistance = (state: GameState, distance: number): Partial<GameState> =
     state.privacyMenuOpen ||
     state.creditsMenuOpen
   ) {
-    return {};
+    return EMPTY_PATCH;
   }
 
   const newTravelDist =
@@ -655,11 +736,11 @@ const applyTime = (state: GameState, deltaTime: number): Partial<GameState> => {
     state.privacyMenuOpen ||
     state.creditsMenuOpen
   ) {
-    return {};
+    return EMPTY_PATCH;
   }
 
   if (state.isDebug) {
-    return {};
+    return EMPTY_PATCH;
   }
 
   const penalty = deltaTime * state.timePenaltyFactor;
@@ -668,6 +749,249 @@ const applyTime = (state: GameState, deltaTime: number): Partial<GameState> => {
   const clampedScore = nextScore.lte(0) ? new BigNumber(0) : nextScore;
 
   return { score: clampedScore };
+};
+
+/**
+ * Applies the authoritative sun radius and lifecycle transitions computed by the fixed-timestep loop
+ * @param state - current game state
+ * @param sunRadius - authoritative sun radius from the non-reactive telemetry holder
+ * @param hasSunUpdate - whether the sun radius or transition flags changed since the last sync
+ * @param reachedSupernovaBoundary - whether the sun reached its supernova boundary
+ * @param reachedCollapseTarget - whether a collapsing sun reached its collapse target radius
+ */
+const applyAuthoritativeSunState = (
+  state: GameState,
+  sunRadius: number,
+  hasSunUpdate: boolean,
+  reachedSupernovaBoundary: boolean,
+  reachedCollapseTarget: boolean,
+): Partial<GameState> => {
+  if (!hasSunUpdate) {
+    return EMPTY_PATCH;
+  }
+  if (
+    state.isStarting ||
+    state.isLoadingLevel ||
+    state.settingsMenuOpen ||
+    state.privacyMenuOpen ||
+    state.creditsMenuOpen
+  ) {
+    return EMPTY_PATCH;
+  }
+
+  if (state.sunStatus === 'collapsing') {
+    if (reachedCollapseTarget) {
+      return { sunRadius, sunStatus: 'remnant' };
+    }
+    return sunRadius === state.sunRadius ? EMPTY_PATCH : { sunRadius };
+  }
+
+  if (state.sunStatus === 'normal' || state.sunStatus === 'supernova_expanding') {
+    if (reachedSupernovaBoundary) {
+      // reaching the boundary while still normal means the sun swallowed the system before the portal check fired
+      if (state.sunStatus === 'normal' && !state.levelFinished && !state.isFinishing) {
+        return {
+          sunRadius,
+          sunStatus: 'supernova_flash',
+          gameOverReason: state.gameOverReason || 'The sun consumed the system',
+          gameOver: true,
+          isDying: false,
+        };
+      }
+      return { sunRadius, sunStatus: 'supernova_flash' };
+    }
+    return sunRadius === state.sunRadius ? EMPTY_PATCH : { sunRadius };
+  }
+
+  return EMPTY_PATCH;
+};
+
+/**
+ * Applies per-tick Spaceship velocity, sun distance, traveled distance, and time penalty in one update
+ * @param state - current game state
+ * @param velocity - reported world speed of the Spaceship
+ * @param distToSun - distance from the Spaceship to the sun center
+ * @param distanceDelta - travel distance accumulated during the physics step
+ * @param deltaTime - elapsed physics time step
+ * @param isGameOverOverride - optional effective game-over flag from a concurrent sun transition
+ */
+const applySpaceshipTelemetry = (
+  state: GameState,
+  velocity: number,
+  distToSun: number,
+  distanceDelta: number,
+  deltaTime: number,
+  isGameOverOverride?: boolean,
+): Partial<GameState> => {
+  const effectiveGameOver = isGameOverOverride ?? state.gameOver;
+  const isPausedOrEnded =
+    effectiveGameOver ||
+    state.levelFinished ||
+    state.isStarting ||
+    state.isLoadingLevel ||
+    state.settingsMenuOpen ||
+    state.privacyMenuOpen ||
+    state.creditsMenuOpen;
+
+  if (isPausedOrEnded) {
+    if (velocity === state.velocity && distToSun === state.distToSun) {
+      return EMPTY_PATCH;
+    }
+    return { velocity, distToSun };
+  }
+
+  const nextDistanceTraveled = state.distanceTraveled + distanceDelta;
+  const nextTravelDistanceSinceOrbit =
+    state.orbitingPlanetIndex === null
+      ? state.travelDistanceSinceOrbit + distanceDelta
+      : state.travelDistanceSinceOrbit;
+
+  if (state.isDebug) {
+    return {
+      velocity,
+      distToSun,
+      distanceTraveled: nextDistanceTraveled,
+      travelDistanceSinceOrbit: nextTravelDistanceSinceOrbit,
+    };
+  }
+
+  const distancePenalty = distanceDelta * state.distPenaltyFactor;
+  const scoreAfterDistanceRaw = state.score.minus(distancePenalty);
+  // clamp score at zero without annihilating the Spaceship so it can drift through deep space
+  const scoreAfterDistance = scoreAfterDistanceRaw.lte(0)
+    ? new BigNumber(0)
+    : scoreAfterDistanceRaw;
+
+  const timePenalty = deltaTime * state.timePenaltyFactor;
+  const scoreAfterTimeRaw = scoreAfterDistance.minus(timePenalty);
+  const clampedScore = scoreAfterTimeRaw.lte(0) ? new BigNumber(0) : scoreAfterTimeRaw;
+
+  return {
+    velocity,
+    distToSun,
+    distanceTraveled: nextDistanceTraveled,
+    travelDistanceSinceOrbit: nextTravelDistanceSinceOrbit,
+    score: clampedScore,
+  };
+};
+
+/**
+ * Applies authoritative sun state and batched Spaceship telemetry in a single store transition
+ * @param state - current game state
+ * @param sunRadius - authoritative sun radius from the non-reactive telemetry holder
+ * @param hasSunUpdate - whether the sun radius or transition flags changed since the previous sync
+ * @param reachedSupernovaBoundary - whether the sun reached its supernova boundary
+ * @param reachedCollapseTarget - whether a collapsing sun reached its collapse target radius
+ * @param velocity - latest reported world speed of the Spaceship
+ * @param distToSun - latest distance from the Spaceship to the sun center
+ * @param distanceDelta - accumulated travel distance since the previous sync
+ * @param telemetryDt - accumulated physics time step since the previous sync
+ * @param hasTelemetry - whether Spaceship telemetry fields should be updated
+ */
+const applySimulationTelemetrySync = (
+  state: GameState,
+  sunRadius: number,
+  hasSunUpdate: boolean,
+  reachedSupernovaBoundary: boolean,
+  reachedCollapseTarget: boolean,
+  velocity: number,
+  distToSun: number,
+  distanceDelta: number,
+  telemetryDt: number,
+  hasTelemetry: boolean,
+): Partial<GameState> => {
+  const sunPatch = applyAuthoritativeSunState(
+    state,
+    sunRadius,
+    hasSunUpdate,
+    reachedSupernovaBoundary,
+    reachedCollapseTarget,
+  );
+  const telemetryPatch = hasTelemetry
+    ? applySpaceshipTelemetry(
+        state,
+        velocity,
+        distToSun,
+        distanceDelta,
+        telemetryDt,
+        sunPatch.gameOver ?? state.gameOver,
+      )
+    : EMPTY_PATCH;
+
+  if (sunPatch === EMPTY_PATCH && telemetryPatch === EMPTY_PATCH) {
+    return EMPTY_PATCH;
+  }
+  if (sunPatch === EMPTY_PATCH) {
+    return telemetryPatch;
+  }
+  if (telemetryPatch === EMPTY_PATCH) {
+    return sunPatch;
+  }
+  return {
+    ...sunPatch,
+    ...telemetryPatch,
+  };
+};
+
+/** cached references for persisted slices so non-persisted 60 Hz updates skip JSON.stringify and localStorage writes */
+let lastPersistedSettings: GameState['settings'] | null = null;
+let lastPersistedHighScores: HighScores | null = null;
+let lastPersistedHighScoresByDifficulty: HighScoresByDifficulty | null = null;
+
+/**
+ * Clears cached persisted slice references after clearing storage
+ */
+const resetPersistedSliceCache = () => {
+  lastPersistedSettings = null;
+  lastPersistedHighScores = null;
+  lastPersistedHighScoresByDifficulty = null;
+};
+
+/**
+ * Custom persist storage wrapper that skips serialization when persisted references are unchanged
+ */
+const selectiveLocalStorage = {
+  getItem: (name: string) => {
+    const rawValue = localStorage.getItem(name);
+    if (!rawValue) {
+      return null;
+    }
+    try {
+      return JSON.parse(rawValue);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (
+    name: string,
+    value: {
+      state?: {
+        settings?: GameState['settings'];
+        highScores?: HighScores;
+        highScoresByDifficulty?: HighScoresByDifficulty;
+      };
+    },
+  ) => {
+    const nextState = value?.state;
+    if (
+      nextState &&
+      nextState.settings === lastPersistedSettings &&
+      nextState.highScores === lastPersistedHighScores &&
+      nextState.highScoresByDifficulty === lastPersistedHighScoresByDifficulty
+    ) {
+      return;
+    }
+    if (nextState) {
+      lastPersistedSettings = nextState.settings ?? null;
+      lastPersistedHighScores = nextState.highScores ?? null;
+      lastPersistedHighScoresByDifficulty = nextState.highScoresByDifficulty ?? null;
+    }
+    localStorage.setItem(name, JSON.stringify(value));
+  },
+  removeItem: (name: string) => {
+    resetPersistedSliceCache();
+    localStorage.removeItem(name);
+  },
 };
 
 /**
@@ -681,29 +1005,29 @@ const applySunGrowth = (state: GameState, dt: number): Partial<GameState> => {
     state.privacyMenuOpen ||
     state.creditsMenuOpen
   ) {
-    return {};
+    return EMPTY_PATCH;
   }
+
+  const nextSun = computeNextSunRadius(
+    state.sunRadius,
+    state.sunGrowthRate,
+    state.sunStatus,
+    state.sunSupernovaRadius,
+    dt,
+  );
 
   // Handle collapse phase (radius decreases in store too for physics)
   if (state.sunStatus === 'collapsing') {
-    const collapseTarget = SUN_CORE_SIZE * 0.1;
-    // Extremely fast exponential collapse: 1000x smaller every 0.2s game time
-    const newRadius = state.sunRadius * 0.001 ** (dt * 50.0);
-    if (newRadius <= collapseTarget) {
-      return { sunRadius: collapseTarget, sunStatus: 'remnant' };
+    if (nextSun.reachedCollapseTarget) {
+      return { sunRadius: nextSun.radius, sunStatus: 'remnant' };
     }
-    return { sunRadius: newRadius };
+    return { sunRadius: nextSun.radius };
   }
 
   // Normal growth (continues even after game over/finish until it hits supernova boundary)
   if (state.sunStatus === 'normal' || state.sunStatus === 'supernova_expanding') {
-    const exponentialRadius = state.sunRadius * (1 + state.sunGrowthRate) ** dt;
-    // cap radial expansion speed below the Spaceship velocity cap so every level remains outrunnable
-    const maxCappedRadius = state.sunRadius + DIFFICULTY_SUN_GROWTH.maxRadialSpeed * dt;
-    const newRadius = Math.min(exponentialRadius, maxCappedRadius);
-
     // Check if it reached the supernova boundary
-    if (newRadius >= state.sunSupernovaRadius) {
+    if (nextSun.reachedSupernovaBoundary) {
       // reaching the boundary while still normal means the sun swallowed the system without the portal
       // check firing first (the portal can orbit beyond the randomized boundary), so end the run too
       if (state.sunStatus === 'normal' && !state.levelFinished && !state.isFinishing) {
@@ -718,10 +1042,10 @@ const applySunGrowth = (state: GameState, dt: number): Partial<GameState> => {
       return { sunRadius: state.sunSupernovaRadius, sunStatus: 'supernova_flash' };
     }
 
-    return { sunRadius: newRadius };
+    return { sunRadius: nextSun.radius };
   }
 
-  return {};
+  return EMPTY_PATCH;
 };
 
 /**
@@ -730,7 +1054,7 @@ const applySunGrowth = (state: GameState, dt: number): Partial<GameState> => {
  */
 const applyStartFinishing = (state: GameState): Partial<GameState> => {
   if (state.isFinishing || state.levelFinished) {
-    return {};
+    return EMPTY_PATCH;
   }
 
   // automatically annihilate all remaining active planets (indices 1..totalPlanets, excluding sun and comets)
@@ -872,7 +1196,7 @@ export const useGameStore = create<GameState>()(
       setPortalPosition: (pos) =>
         set((state) => {
           if (state.portalPosition.distanceToSquared(pos) < 0.01) {
-            return {};
+            return state;
           }
           return { portalPosition: pos.clone(), isPortalInitialized: true };
         }),
@@ -947,30 +1271,93 @@ export const useGameStore = create<GameState>()(
           };
         }),
       setOrbitingPlanet: (index, shipPos) =>
-        set((state) => applyOrbitCapture(state, index, shipPos)),
-      disablePlanet: (index) => set((state) => annihilatePlanet(state, index)),
-      disableRings: (index) => set((state) => annihilateRings(state, index)),
+        set((state) => {
+          const patch = applyOrbitCapture(state, index, shipPos);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
+      disablePlanet: (index) =>
+        set((state) => {
+          const patch = annihilatePlanet(state, index);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
+      disableRings: (index) =>
+        set((state) => {
+          const patch = annihilateRings(state, index);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
       disablePortal: () => set({ isPortalAnnihilated: true }),
       annihilateNextPlanet: (targetPlanetIndex) =>
-        set((state) => annihilateNext(state, targetPlanetIndex)),
+        set((state) => {
+          const patch = annihilateNext(state, targetPlanetIndex);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
       clearLastAnnihilated: () => set({ lastAnnihilatedIndex: null }),
-      addDistance: (distance) => set((state) => applyDistance(state, distance)),
-      tickTime: (deltaTime) => set((state) => applyTime(state, deltaTime)),
-      growSun: (dt) => set((state) => applySunGrowth(state, dt)),
+      addDistance: (distance) =>
+        set((state) => {
+          const patch = applyDistance(state, distance);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
+      tickTime: (deltaTime) =>
+        set((state) => {
+          const patch = applyTime(state, deltaTime);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
+      updateSpaceshipTelemetry: (velocity, distToSun, distanceDelta, deltaTime) =>
+        set((state) => {
+          const patch = applySpaceshipTelemetry(
+            state,
+            velocity,
+            distToSun,
+            distanceDelta,
+            deltaTime,
+          );
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
+      syncSimulationTelemetry: (
+        sunRadius,
+        hasSunUpdate,
+        reachedSupernovaBoundary,
+        reachedCollapseTarget,
+        velocity,
+        distToSun,
+        distanceDelta,
+        telemetryDt,
+        hasTelemetry,
+      ) =>
+        set((state) => {
+          const patch = applySimulationTelemetrySync(
+            state,
+            sunRadius,
+            hasSunUpdate,
+            reachedSupernovaBoundary,
+            reachedCollapseTarget,
+            velocity,
+            distToSun,
+            distanceDelta,
+            telemetryDt,
+            hasTelemetry,
+          );
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
+      growSun: (dt) =>
+        set((state) => {
+          const patch = applySunGrowth(state, dt);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
       setSunStatus: (status) => set({ sunStatus: status }),
       addSunMass: (mass) => set((state) => ({ sunMass: state.sunMass + mass })),
       triggerGameOver: (reason) =>
         set((state) => {
           // prevent overriding a completed or finishing level during victory observation mode
           if (state.levelFinished || state.isFinishing) {
-            return {};
+            return state;
           }
           return { gameOver: true, gameOverReason: reason, isDying: false };
         }),
       triggerSupernova: (reason) =>
         set((state) => {
           if (state.sunStatus !== 'normal') {
-            return {};
+            return state;
           }
           // keep victory observation mode intact while allowing the supernova sequence to play
           if (state.levelFinished || state.isFinishing) {
@@ -990,7 +1377,7 @@ export const useGameStore = create<GameState>()(
       triggerCollapse: () =>
         set((state) => {
           if (state.sunStatus !== 'supernova_flash') {
-            return {};
+            return state;
           }
 
           let remnant: 'white-dwarf' | 'neutron-star' | 'black-hole' = 'white-dwarf';
@@ -1021,7 +1408,7 @@ export const useGameStore = create<GameState>()(
       completeGameOver: (reason: string) =>
         set((state) => {
           if (state.levelFinished || state.isFinishing) {
-            return {};
+            return state;
           }
           return {
             gameOver: true,
@@ -1032,7 +1419,7 @@ export const useGameStore = create<GameState>()(
       startDying: (reason) =>
         set((state) => {
           if (state.isDying || state.gameOver || state.levelFinished || state.isFinishing) {
-            return {};
+            return state;
           }
           return {
             isDying: true,
@@ -1044,13 +1431,17 @@ export const useGameStore = create<GameState>()(
         set((state) => {
           // ignore if already Annihilated or during victory/finishing observation mode
           if (state.isSpaceshipAnnihilated || state.levelFinished || state.isFinishing) {
-            return {};
+            return state;
           }
           return {
             isSpaceshipAnnihilated: true,
           };
         }),
-      startFinishing: () => set((state) => applyStartFinishing(state)),
+      startFinishing: () =>
+        set((state) => {
+          const patch = applyStartFinishing(state);
+          return patch === EMPTY_PATCH ? state : patch;
+        }),
       finishStarting: () => set({ isStarting: false }),
       finishLoadingLevel: () => set({ isLoadingLevel: false, isStarting: true }),
       markShadersCompiled: () => set({ shadersCompiled: true }),
@@ -1123,7 +1514,7 @@ export const useGameStore = create<GameState>()(
         set((state) => {
           // ignore non-numeric input (NaN, Infinity) and clamp to an integer of at least 1
           if (!Number.isFinite(level)) {
-            return {};
+            return state;
           }
           return buildMissionResetState(state, Math.max(1, Math.floor(level)), false);
         }),
@@ -1145,6 +1536,7 @@ export const useGameStore = create<GameState>()(
         })),
       clearStoredData: () => {
         // 1. clear the underlying storage first
+        resetPersistedSliceCache();
         localStorage.removeItem('slingularity-storage');
         // 2. optionally reset the in-memory state to defaults (if needed before reload)
         // 3. we rely on window.location.href or reload to start fresh
@@ -1152,6 +1544,7 @@ export const useGameStore = create<GameState>()(
     }),
     {
       name: 'slingularity-storage',
+      storage: selectiveLocalStorage,
       partialize: (state) => ({
         settings: state.settings,
         highScores: state.highScores,
@@ -1200,6 +1593,11 @@ export const useGameStore = create<GameState>()(
           state.sunGrowthRate = pacingFactors.sunGrowthRate;
           state.distPenaltyFactor = pacingFactors.distPenaltyFactor;
           state.timePenaltyFactor = pacingFactors.timePenaltyFactor;
+
+          // seed reference cache so the first non-persisted gameplay tick skips localStorage writes
+          lastPersistedSettings = state.settings;
+          lastPersistedHighScores = state.highScores;
+          lastPersistedHighScoresByDifficulty = state.highScoresByDifficulty;
         }
       },
     },

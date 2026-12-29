@@ -6,6 +6,8 @@ import type { DifficultyPreset } from './difficulty.config';
 export interface MusicPresetConfig {
   /** Base Strudel scale used for ambient background patterns */
   BASE_SCALE: string;
+  /** Slow-cycling Strudel scale progression introducing occasional key changes */
+  BASE_SCALE_PROGRESSION: string;
   /** Strudel scale used for orbit capture cues without skips */
   ORBIT_SCALE: string;
   /** Strudel scale used for planet skip cues */
@@ -18,6 +20,8 @@ export interface MusicPresetConfig {
   MIN_BPM: number;
   /** Maximum tempo in beats per minute at or above MAX_VELOCITY */
   MAX_BPM: number;
+  /** Duration in milliseconds that orbit and skip event cues play before reverting */
+  EVENT_DURATION_MS: number;
 }
 
 export const AUDIO_CONFIG = {
@@ -29,45 +33,53 @@ export const AUDIO_CONFIG = {
       SKIP: 'G:major',
     },
     PRESETS: {
-      // warm airy lydian drift with slower tempo bounds for easy difficulty
+      // dreamy slow lydian drift with occasional shift to the fifth and soft tempo bounds
       easy: {
         BASE_SCALE: 'C:lydian',
+        BASE_SCALE_PROGRESSION: '<C:lydian C:lydian G:lydian>/12',
         ORBIT_SCALE: 'G:major',
         SKIP_SCALE: 'D:major',
         VICTORY_SCALE: 'C:lydian',
         GAMEOVER_SCALE: 'A:minor',
-        MIN_BPM: 54,
-        MAX_BPM: 72,
+        MIN_BPM: 46,
+        MAX_BPM: 62,
+        EVENT_DURATION_MS: 1000,
       },
-      // original balanced c minor soundtrack preserved for normal difficulty
+      // balanced c minor soundtrack with occasional shift to relative eb major
       normal: {
         BASE_SCALE: 'C:minor',
+        BASE_SCALE_PROGRESSION: '<C:minor C:minor Eb:major>/12',
         ORBIT_SCALE: 'Eb:major',
         SKIP_SCALE: 'G:major',
         VICTORY_SCALE: 'C:major',
         GAMEOVER_SCALE: 'C:minor',
         MIN_BPM: 60,
         MAX_BPM: 80,
+        EVENT_DURATION_MS: 1000,
       },
-      // dramatic melodic d minor soundtrack with gently faster tempo bounds for hard difficulty
+      // clean fast-paced d minor soundtrack with occasional shift to relative f major
       hard: {
         BASE_SCALE: 'D:minor',
+        BASE_SCALE_PROGRESSION: '<D:minor D:minor F:major>/12',
         ORBIT_SCALE: 'F:major',
         SKIP_SCALE: 'A:major',
         VICTORY_SCALE: 'D:major',
         GAMEOVER_SCALE: 'D:minor',
-        MIN_BPM: 64,
-        MAX_BPM: 84,
+        MIN_BPM: 70,
+        MAX_BPM: 92,
+        EVENT_DURATION_MS: 550,
       },
-      // experimental polyrhythmic dorian soundtrack for custom difficulty
+      // experimental polyrhythmic dorian soundtrack with occasional shift to subdominant
       custom: {
         BASE_SCALE: 'C:dorian',
+        BASE_SCALE_PROGRESSION: '<C:dorian C:dorian F:dorian>/12',
         ORBIT_SCALE: 'F:major',
         SKIP_SCALE: 'Bb:major',
         VICTORY_SCALE: 'C:major',
         GAMEOVER_SCALE: 'C:minor',
         MIN_BPM: 60,
         MAX_BPM: 80,
+        EVENT_DURATION_MS: 1000,
       },
     } satisfies Record<DifficultyPreset, MusicPresetConfig>,
     // lookahead buffer keeping strudel scheduling resilient during main-thread frame spikes

@@ -27,13 +27,15 @@ import {
 } from '../entities/planet.config';
 import {
   calculateAnnihilationConeParameters,
+  calculateCollisionPhase1Duration,
   calculatePlanetAnnihilationDeform,
+  calculateShockwaveExpansionDuration,
 } from '../entities/shockwave';
 import {
-  SHOCKWAVE_ANNIHILATION_PHASE1_DURATION,
   SHOCKWAVE_ANNIHILATION_PHASE2_DURATION,
   SHOCKWAVE_ANNIHILATION_PHASE3_DURATION,
   SHOCKWAVE_CONE_EDGE_SOFTNESS,
+  SHOCKWAVE_CONE_MIST_OPACITY,
 } from '../entities/shockwave.config';
 import type { SystemRefData } from '../entities/solar-system';
 import {
@@ -47,6 +49,21 @@ import {
 import { SPACESHIP_SPEED_MULTIPLIER } from '../entities/spaceship.config';
 import { useGameStore } from '../store';
 import { useThemeColors } from './use-theme-colors';
+
+/**
+ * Pre-parsed Three.js color triple cached per celestial body on the render side
+ */
+interface ParsedBodyColors {
+  /** pre-parsed body surface color */
+  bodyColor: Color;
+  /** pre-parsed planetary ring color */
+  ringColor: Color;
+  /** pre-parsed Atmosphere glow color */
+  atmosphereColor: Color;
+}
+
+/** hoisted white fallback color reused when a body omits color strings */
+const DEFAULT_WHITE_COLOR = new Color('#ffffff');
 
 /**
  * Input parameters for determining whether a celestial body should remain visible
@@ -182,11 +199,34 @@ export interface SolarSystemInstanceBuffers {
 }
 
 /**
+ * Computes a grow-only power-of-two capacity for an InstancedMesh pool
+ * @param requiredCount - Number of active slots needed for the current level
+ * @param minimumCapacity - Floor capacity so small levels reuse the same GPU buffers
+ */
+export function computeInstancedPoolCapacity(
+  requiredCount: number,
+  minimumCapacity: number,
+): number {
+  let capacity = Math.max(1, minimumCapacity);
+  while (capacity < requiredCount) {
+    capacity *= 2;
+  }
+  return capacity;
+}
+
+/**
  * Allocates slot lookup tables and typed-array InstancedBufferAttributes for all bodies in a level
  * @param planets - Celestial body array for the current level (index 0 is the Sun)
+ * @param capacities - Optional grow-only capacities so InstancedMesh pools persist across resets
  */
 export function buildSolarSystemInstanceBuffers(
   planets: CelestialBodyData[],
+  capacities?: {
+    planetCapacity: number;
+    cometCapacity: number;
+    ringCapacity: number;
+    bandCapacity: number;
+  },
 ): SolarSystemInstanceBuffers {
   const bodyCount = planets.length;
   let planetCount = 0;
@@ -210,24 +250,29 @@ export function buildSolarSystemInstanceBuffers(
     bandCount++;
   }
 
-  const planetColors = new Float32Array(planetCount * 3);
-  const planetSunInfluences = new Float32Array(planetCount);
-  const planetRotations = new Float32Array(planetCount);
-  const planetLightRotations = new Float32Array(planetCount);
+  const allocatedPlanetCount = Math.max(planetCount, capacities?.planetCapacity ?? 0);
+  const allocatedCometCount = Math.max(cometCount, capacities?.cometCapacity ?? 0);
+  const allocatedRingCount = Math.max(ringCount, capacities?.ringCapacity ?? 0);
+  const allocatedBandCount = Math.max(bandCount, capacities?.bandCapacity ?? 0);
 
-  const cometColors = new Float32Array(cometCount * 3);
-  const cometSunInfluences = new Float32Array(cometCount);
-  const cometRotations = new Float32Array(cometCount);
-  const cometLightRotations = new Float32Array(cometCount);
+  const planetColors = new Float32Array(allocatedPlanetCount * 3);
+  const planetSunInfluences = new Float32Array(allocatedPlanetCount);
+  const planetRotations = new Float32Array(allocatedPlanetCount);
+  const planetLightRotations = new Float32Array(allocatedPlanetCount);
 
-  const ringColors = new Float32Array(ringCount * 3);
-  const ringInnerFades = new Float32Array(ringCount);
-  const ringOuterFades = new Float32Array(ringCount);
-  const ringOpacities = new Float32Array(ringCount);
+  const cometColors = new Float32Array(allocatedCometCount * 3);
+  const cometSunInfluences = new Float32Array(allocatedCometCount);
+  const cometRotations = new Float32Array(allocatedCometCount);
+  const cometLightRotations = new Float32Array(allocatedCometCount);
 
-  const bandColors = new Float32Array(bandCount * 3);
-  const bandSunDirs = new Float32Array(bandCount * 2);
-  const bandGlowIntensities = new Float32Array(bandCount);
+  const ringColors = new Float32Array(allocatedRingCount * 3);
+  const ringInnerFades = new Float32Array(allocatedRingCount);
+  const ringOuterFades = new Float32Array(allocatedRingCount);
+  const ringOpacities = new Float32Array(allocatedRingCount);
+
+  const bandColors = new Float32Array(allocatedBandCount * 3);
+  const bandSunDirs = new Float32Array(allocatedBandCount * 2);
+  const bandGlowIntensities = new Float32Array(allocatedBandCount);
 
   return {
     planetCount,
@@ -311,6 +356,9 @@ interface ActiveAnnihilationState {
   forwardDeform: number;
   coneReach: number;
   seed: number;
+  phase1Duration: number;
+  phase2Duration: number;
+  impactDebrisSpeedScale: number;
   phase2BurstEmitted: boolean;
   lastPhase1SparkTime: number;
 }
@@ -347,6 +395,10 @@ export function useSolarSystemEffects({
   // cached 15 Hz visibility flags (1 = visible, 0 = culled)
   const visibilityCacheRef = useRef<Uint8Array>(new Uint8Array(0));
   const lastCullingTimeRef = useRef<number>(-Infinity);
+  // render-side pre-parsed color cache keyed by planets array reference and fallback color
+  const parsedBodyColorsRef = useRef<ParsedBodyColors[]>([]);
+  const cachedPlanetsRef = useRef<SystemRefData['planets'] | null>(null);
+  const cachedFallbackAtmosphereColorRef = useRef<Color | null>(null);
 
   // clear animation states, pool slots, and culling cache on level transitions
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally clear animations on level or resetCounter changes
@@ -356,6 +408,9 @@ export function useSolarSystemEffects({
     completedAnnihilationsRef.current.clear();
     visibilityCacheRef.current = new Uint8Array(0);
     lastCullingTimeRef.current = -Infinity;
+    cachedPlanetsRef.current = null;
+    cachedFallbackAtmosphereColorRef.current = null;
+    parsedBodyColorsRef.current = [];
     for (let index = 0; index < annihilatorPoolRefs.current.length; index++) {
       const annihilatorMesh = annihilatorPoolRefs.current[index];
       if (annihilatorMesh) {
@@ -381,7 +436,7 @@ export function useSolarSystemEffects({
     const {
       annihilatedPlanets,
       annihilatedRings,
-      sunRadius,
+      sunRadius: storeSunRadius,
       orbitingPlanetIndex,
       isSpaceshipAnnihilated,
       gameOver,
@@ -389,6 +444,7 @@ export function useSolarSystemEffects({
       isDying,
       isFinishing,
     } = storeState;
+    const sunRadius = systemRef.current.highFrequencyTelemetry?.sunRadius ?? storeSunRadius;
 
     const planets = systemRef.current.planets;
     const orbitOverspeedFactor = systemRef.current.orbitOverspeedFactor ?? 0;
@@ -490,7 +546,27 @@ export function useSolarSystemEffects({
     }
 
     const useAdvancedShaders = shaderQuality === 'advanced';
-    const fallbackAtmosphereColor = themeColors.textMain.getStyle();
+    const fallbackAtmosphereColor = themeColors.textMain;
+    // rebuild the render-side color cache only when the level planet list or theme fallback changes
+    if (
+      cachedPlanetsRef.current !== planets ||
+      cachedFallbackAtmosphereColorRef.current !== fallbackAtmosphereColor
+    ) {
+      const nextParsedColors: ParsedBodyColors[] = new Array(planets.length);
+      for (let bodyIndex = 0; bodyIndex < planets.length; bodyIndex++) {
+        const body = planets[bodyIndex];
+        const bodyColor = body.color ? new Color(body.color) : DEFAULT_WHITE_COLOR.clone();
+        const ringColor = body.ringColor ? new Color(body.ringColor) : bodyColor.clone();
+        const atmosphereColor = body.atmosphereColor
+          ? new Color(body.atmosphereColor)
+          : fallbackAtmosphereColor.clone();
+        nextParsedColors[bodyIndex] = { bodyColor, ringColor, atmosphereColor };
+      }
+      parsedBodyColorsRef.current = nextParsedColors;
+      cachedPlanetsRef.current = planets;
+      cachedFallbackAtmosphereColorRef.current = fallbackAtmosphereColor;
+    }
+    const parsedBodyColors = parsedBodyColorsRef.current;
     const {
       planetColors,
       planetSunInfluences,
@@ -528,6 +604,7 @@ export function useSolarSystemEffects({
       }
 
       const isComet = planet.isComet === true;
+      const bodyColors = parsedBodyColors[bodyIndex];
       const bodyInstancedMesh = isComet ? cometMesh : planetMesh;
       const bodyColorArray = isComet ? cometColors : planetColors;
       const bodyInfluenceArray = isComet ? cometSunInfluences : planetSunInfluences;
@@ -549,29 +626,40 @@ export function useSolarSystemEffects({
 
         const initialPosition = planet.position.clone();
         const initialVelocity = planet.velocity ? planet.velocity.clone() : new Vector3();
-        const bodySpeed = initialVelocity.length();
-        const headingAngle =
-          bodySpeed > 1e-4 ? Math.atan2(initialVelocity.y, initialVelocity.x) : 0;
+        // prefer pre-collision + impact cone velocity so heavy-body hits keep accurate cone shape/speed
+        const coneVelocity = planet.impactConeVelocity ?? initialVelocity;
+        const coneSpeed = coneVelocity.length();
+        const headingAngle = coneSpeed > 1e-4 ? Math.atan2(coneVelocity.y, coneVelocity.x) : 0;
 
         // Comets project a speed-scaled forward cone while Planets use a forward-deformed circle
         let coneHalfAngle = Math.PI;
         let forwardDeform = 0;
         let coneReach = bandRadius;
         if (isComet) {
-          const coneParameters = calculateAnnihilationConeParameters(bodySpeed);
+          const coneParameters = calculateAnnihilationConeParameters(coneSpeed);
           coneHalfAngle = coneParameters.coneHalfAngle;
           coneReach = bandRadius * coneParameters.coneLengthMultiplier;
         } else {
-          forwardDeform = calculatePlanetAnnihilationDeform(bodySpeed);
+          forwardDeform = calculatePlanetAnnihilationDeform(coneSpeed);
           coneReach = bandRadius * (1.0 + forwardDeform);
         }
+
+        const phase1Duration = calculateCollisionPhase1Duration(
+          coneSpeed,
+          planet.isCollisionAnnihilation === true,
+        );
+        const phase2Duration = calculateShockwaveExpansionDuration(
+          coneReach,
+          coneSpeed,
+          SHOCKWAVE_ANNIHILATION_PHASE2_DURATION,
+        );
 
         const seed = (bodyIndex * 17.31 + currentTime * 3.17) % 1000;
 
         activeAnnihilationsRef.current.set(bodyIndex, {
           startTime: currentTime,
-          color: new Color(planet.color),
-          ringColor: planet.hasRings ? new Color(planet.ringColor || planet.color) : undefined,
+          color: bodyColors.bodyColor.clone(),
+          ringColor: planet.hasRings ? bodyColors.ringColor.clone() : undefined,
           hasRings: planet.hasRings || false,
           bandRadius,
           poolSlotIndex,
@@ -582,6 +670,9 @@ export function useSolarSystemEffects({
           forwardDeform,
           coneReach,
           seed,
+          phase1Duration,
+          phase2Duration,
+          impactDebrisSpeedScale: planet.impactDebrisSpeedScale ?? 1.0,
           phase2BurstEmitted: false,
           lastPhase1SparkTime: -Infinity,
         });
@@ -616,8 +707,8 @@ export function useSolarSystemEffects({
       const animationState = activeAnnihilationsRef.current.get(bodyIndex);
       if (animationState) {
         const elapsed = currentTime - animationState.startTime;
-        const phase1Duration = SHOCKWAVE_ANNIHILATION_PHASE1_DURATION;
-        const phase2Duration = SHOCKWAVE_ANNIHILATION_PHASE2_DURATION;
+        const phase1Duration = animationState.phase1Duration;
+        const phase2Duration = animationState.phase2Duration;
         const phase3Duration = SHOCKWAVE_ANNIHILATION_PHASE3_DURATION;
         const annihilatorMesh =
           animationState.poolSlotIndex >= 0 ? annihilatorPool[animationState.poolSlotIndex] : null;
@@ -687,7 +778,7 @@ export function useSolarSystemEffects({
             ringMesh.setMatrixAt(ringSlot, scratchMatrix);
 
             const ringColorOffset = ringSlot * 3;
-            scratchColor.set(planet.ringColor || planet.color || '#ffffff');
+            scratchColor.copy(bodyColors.ringColor);
             scratchColor.offsetHSL(0, 0.6 * easeIn, 0);
             ringColors[ringColorOffset] = scratchColor.r;
             ringColors[ringColorOffset + 1] = scratchColor.g;
@@ -718,6 +809,7 @@ export function useSolarSystemEffects({
               planet.color || '#ffffff',
               planet.ringColor || '#ffffff',
               'phase1-spark',
+              animationState.impactDebrisSpeedScale,
             );
           }
         } else if (elapsed < phase1Duration + phase2Duration) {
@@ -735,6 +827,7 @@ export function useSolarSystemEffects({
               planet.color || '#ffffff',
               planet.ringColor || '#ffffff',
               isComet ? 'comet' : 'planet',
+              animationState.impactDebrisSpeedScale,
             );
           }
           // phase 2: paint forward plasma cone outwards (shockwave rushing over)
@@ -751,9 +844,9 @@ export function useSolarSystemEffects({
                 scratchColor.lerp(animationState.ringColor, 0.5);
               }
               annihilatorMesh.material.uniforms.uColor.value.copy(scratchColor);
-              // comet cones fade in smoothly from the origin during Phase 2
+              // comet cones render as translucent fine mist so debris chunks stay visible
               annihilatorMesh.material.uniforms.uOpacity.value = isComet
-                ? Math.min(1.0, progress * 2.5)
+                ? Math.min(1.0, progress * 2.5) * SHOCKWAVE_CONE_MIST_OPACITY
                 : 1.0;
               if (annihilatorMesh.material.uniforms.uInnerProgress) {
                 annihilatorMesh.material.uniforms.uInnerProgress.value = 0.0;
@@ -774,7 +867,9 @@ export function useSolarSystemEffects({
             annihilatorMesh.scale.set(animationState.coneReach, animationState.coneReach, 1);
             if (useAdvancedShaders && annihilatorMesh.material instanceof ShaderMaterial) {
               annihilatorMesh.material.uniforms.uProgress.value = 1.0;
-              annihilatorMesh.material.uniforms.uOpacity.value = 1.0 - easeOut;
+              annihilatorMesh.material.uniforms.uOpacity.value = isComet
+                ? (1.0 - easeOut) * SHOCKWAVE_CONE_MIST_OPACITY
+                : 1.0 - easeOut;
               // comet cones dissolve starting from the origin outward toward the front tip
               if (annihilatorMesh.material.uniforms.uInnerProgress) {
                 annihilatorMesh.material.uniforms.uInnerProgress.value = isComet ? easeOut : 0.0;
@@ -836,7 +931,7 @@ export function useSolarSystemEffects({
         scratchMatrix.compose(renderBodyPosition, scratchQuaternion, scratchScale);
         bodyInstancedMesh.setMatrixAt(bodySlot, scratchMatrix);
 
-        scratchColor.set(planet.color || '#ffffff');
+        scratchColor.copy(bodyColors.bodyColor);
         const colorOffset = bodySlot * 3;
         bodyColorArray[colorOffset] = scratchColor.r;
         bodyColorArray[colorOffset + 1] = scratchColor.g;
@@ -866,7 +961,7 @@ export function useSolarSystemEffects({
         scratchMatrix.compose(renderBodyPosition, scratchQuaternion, scratchScale);
         ringMesh.setMatrixAt(ringSlot, scratchMatrix);
 
-        scratchColor.set(planet.ringColor || planet.color || '#ffffff');
+        scratchColor.copy(bodyColors.ringColor);
         const ringColorOffset = ringSlot * 3;
         ringColors[ringColorOffset] = scratchColor.r;
         ringColors[ringColorOffset + 1] = scratchColor.g;
@@ -912,7 +1007,7 @@ export function useSolarSystemEffects({
 
         let glowIntensity = PLANETS_ATMOSPHERE_GLOW_INTENSITY;
         if (isOverspeedOrbit) {
-          scratchBaseAtmosphereColor.set(planet.atmosphereColor || fallbackAtmosphereColor);
+          scratchBaseAtmosphereColor.copy(bodyColors.atmosphereColor);
           if (orbitOverspeedFactor <= 0.5) {
             scratchColor
               .copy(scratchBaseAtmosphereColor)
@@ -926,7 +1021,7 @@ export function useSolarSystemEffects({
             1 + (PLANETS_ATMOSPHERE_OVERSPEED_GLOW_MULTIPLIER - 1) * orbitOverspeedFactor;
           glowIntensity = PLANETS_ATMOSPHERE_GLOW_INTENSITY * glowMultiplier;
         } else if (isReleaseHintOrbit) {
-          scratchBaseAtmosphereColor.set(planet.atmosphereColor || fallbackAtmosphereColor);
+          scratchBaseAtmosphereColor.copy(bodyColors.atmosphereColor);
           scratchColor
             .copy(scratchBaseAtmosphereColor)
             .lerp(themeColors.themeSuccess, orbitReleaseHintFactor);
@@ -934,7 +1029,7 @@ export function useSolarSystemEffects({
             1 + (PLANETS_ATMOSPHERE_RELEASE_HINT_GLOW_MULTIPLIER - 1) * orbitReleaseHintFactor;
           glowIntensity = PLANETS_ATMOSPHERE_GLOW_INTENSITY * glowMultiplier;
         } else {
-          scratchColor.set(planet.atmosphereColor || fallbackAtmosphereColor);
+          scratchColor.copy(bodyColors.atmosphereColor);
         }
 
         const bandColorOffset = bandSlot * 3;

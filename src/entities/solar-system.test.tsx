@@ -68,19 +68,23 @@ describe('SolarSystem Component', () => {
 
   const systemRef = { current: baseSystemData };
 
-  it('should render shared instancedMesh pools for planets, rings, and bands plus the annihilator pool', () => {
+  it('keeps all 4 instancedMesh pools mounted for shader warmup', () => {
     const { container } = render(<SolarSystem systemData={baseSystemData} systemRef={systemRef} />);
 
-    // 3 non-empty instanced pools: planets, rings, bands (no comets)
+    // all 4 pools remain mounted so ShaderWarmup compiles every shader on Level 1
     const instancedMeshes = container.querySelectorAll('instancedmesh');
-    expect(instancedMeshes.length).toBe(3);
+    expect(instancedMeshes.length).toBe(4);
+    expect(container.querySelector('[name="planets-instanced"]')).toBeTruthy();
+    expect(container.querySelector('[name="comets-instanced"]')).toBeTruthy();
+    expect(container.querySelector('[name="rings-instanced"]')).toBeTruthy();
+    expect(container.querySelector('[name="bands-instanced"]')).toBeTruthy();
 
     // fixed-size annihilator shockwave pool
     const meshes = container.querySelectorAll('mesh');
     expect(meshes.length).toBe(SOLAR_SYSTEM_ANNIHILATOR_POOL_SIZE);
   });
 
-  it('should render comet instancedMesh pool alongside CometTail components', () => {
+  it('keeps all 4 instancedMesh pools mounted alongside CometTail components when only a Comet is present', () => {
     const systemWithComet = {
       planets: [
         { id: 'sun', isSun: true, position: new Vector3(0, 0, 0) },
@@ -102,13 +106,11 @@ describe('SolarSystem Component', () => {
       <SolarSystem systemData={systemWithComet} systemRef={{ current: systemWithComet }} />,
     );
 
-    // 2 instanced pools: comets and bands (no regular planets or rings)
-    const instancedMeshes = container.querySelectorAll('instancedmesh');
-    expect(instancedMeshes.length).toBe(2);
+    expect(container.querySelectorAll('instancedmesh').length).toBe(4);
     expect(getAllByTestId('comet-tail')).toHaveLength(1);
   });
 
-  it('should render no instancedMesh pools on resetCounter mismatch', () => {
+  it('keeps all 4 instancedMesh pools mounted on resetCounter mismatch', () => {
     const mismatchState = { ...baseState, resetCounter: 1 };
     vi.mocked(useGameStore).mockImplementation((selector: (state: GameState) => unknown) =>
       selector(mismatchState),
@@ -117,7 +119,7 @@ describe('SolarSystem Component', () => {
 
     const { container } = render(<SolarSystem systemData={baseSystemData} systemRef={systemRef} />);
 
-    expect(container.querySelectorAll('instancedmesh').length).toBe(0);
+    expect(container.querySelectorAll('instancedmesh').length).toBe(4);
     expect(container.querySelectorAll('mesh').length).toBe(SOLAR_SYSTEM_ANNIHILATOR_POOL_SIZE);
   });
 });

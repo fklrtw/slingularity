@@ -1,7 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from '../store';
-import { useFrameRateLimiter } from './use-frame-rate-limiter';
+import {
+  isIdleOverlayScreen,
+  resolveEffectiveFrameRateLimit,
+  useFrameRateLimiter,
+} from './use-frame-rate-limiter';
+import { FRAME_RATE_LIMITER_IDLE_OVERLAY_FPS } from './use-frame-rate-limiter.config';
 
 const invalidateMock = vi.fn();
 
@@ -34,6 +39,16 @@ describe('useFrameRateLimiter', () => {
         pendingCallbacks.delete(frameId);
       });
 
+    useGameStore.setState({
+      gameStarted: true,
+      isLoadingLevel: false,
+      levelFinished: false,
+      gameOver: false,
+      sunStatus: 'normal',
+      settingsMenuOpen: false,
+      privacyMenuOpen: false,
+      creditsMenuOpen: false,
+    });
     useGameStore.getState().updateSettings({ frameRateLimit: 'native' });
   });
 
@@ -53,6 +68,16 @@ describe('useFrameRateLimiter', () => {
   };
 
   it('does not schedule requestAnimationFrame or call invalidate in native mode', () => {
+    useGameStore.setState({
+      gameStarted: true,
+      isLoadingLevel: false,
+      levelFinished: false,
+      gameOver: false,
+      sunStatus: 'normal',
+      settingsMenuOpen: false,
+      privacyMenuOpen: false,
+      creditsMenuOpen: false,
+    });
     useGameStore.getState().updateSettings({ frameRateLimit: 'native' });
     renderHook(() => useFrameRateLimiter());
 
@@ -107,6 +132,16 @@ describe('useFrameRateLimiter', () => {
 
     // switch back to native and verify cancellation
     act(() => {
+      useGameStore.setState({
+        gameStarted: true,
+        isLoadingLevel: false,
+        levelFinished: false,
+        gameOver: false,
+        sunStatus: 'normal',
+        settingsMenuOpen: false,
+        privacyMenuOpen: false,
+        creditsMenuOpen: false,
+      });
       useGameStore.getState().updateSettings({ frameRateLimit: 'native' });
     });
     expect(cancelAnimationFrameSpy).toHaveBeenCalledTimes(1);
@@ -120,5 +155,53 @@ describe('useFrameRateLimiter', () => {
     unmount();
     expect(cancelAnimationFrameSpy).toHaveBeenCalledTimes(2);
     expect(pendingCallbacks.size).toBe(0);
+  });
+
+  it('detects idle overlay and settled end screens without throttling loading or active supernova', () => {
+    const activeState = {
+      gameStarted: true,
+      isLoadingLevel: false,
+      levelFinished: false,
+      gameOver: false,
+      sunStatus: 'normal' as const,
+      settingsMenuOpen: false,
+      privacyMenuOpen: false,
+      creditsMenuOpen: false,
+    };
+
+    expect(isIdleOverlayScreen(activeState)).toBe(false);
+    expect(isIdleOverlayScreen({ ...activeState, gameStarted: false })).toBe(true);
+    expect(isIdleOverlayScreen({ ...activeState, levelFinished: true })).toBe(true);
+    expect(isIdleOverlayScreen({ ...activeState, settingsMenuOpen: true })).toBe(true);
+    expect(isIdleOverlayScreen({ ...activeState, gameOver: true, sunStatus: 'remnant' })).toBe(
+      true,
+    );
+    expect(isIdleOverlayScreen({ ...activeState, isLoadingLevel: true, gameStarted: false })).toBe(
+      false,
+    );
+    expect(
+      isIdleOverlayScreen({ ...activeState, gameOver: true, sunStatus: 'supernova_expanding' }),
+    ).toBe(false);
+
+    expect(resolveEffectiveFrameRateLimit('native', true)).toBe(
+      FRAME_RATE_LIMITER_IDLE_OVERLAY_FPS,
+    );
+    expect(resolveEffectiveFrameRateLimit(60, true)).toBe(FRAME_RATE_LIMITER_IDLE_OVERLAY_FPS);
+    expect(resolveEffectiveFrameRateLimit('native', false)).toBe('native');
+  });
+
+  it('throttles native mode to idle overlay FPS when levelFinished is true', () => {
+    useGameStore.setState({ levelFinished: true });
+    useGameStore.getState().updateSettings({ frameRateLimit: 'native' });
+    renderHook(() => useFrameRateLimiter());
+
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
+    const intervalMs = 1000 / 60;
+    // 5 frames at 60 Hz cover ~66.7 ms -> 15 FPS triggers on frame 0 and frame 4 (2 calls)
+    for (let tickIndex = 0; tickIndex < 5; tickIndex++) {
+      flushAnimationFrame(1000 + tickIndex * intervalMs);
+    }
+
+    expect(invalidateMock).toHaveBeenCalledTimes(2);
   });
 });

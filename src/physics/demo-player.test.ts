@@ -2071,9 +2071,9 @@ describe('Demo Player on seeded real levels', () => {
   );
 
   it(
-    'completes the seeded level 6 (reset counter 5) on Hard in the headless simulation',
+    'completes the seeded level 6 (reset counter 6) on Hard in the headless simulation',
     () => {
-      expect(playSeededHardLevel(6, 5).outcome).toBe('portal');
+      expect(playSeededHardLevel(6, 6).outcome).toBe('portal');
     },
     DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
   );
@@ -2087,9 +2087,9 @@ describe('Demo Player on seeded real levels', () => {
   );
 
   it(
-    'completes the seeded level 7 (reset counter 6) on Hard in the headless simulation',
+    'completes the seeded level 7 (reset counter 7) on Hard in the headless simulation',
     () => {
-      expect(playSeededHardLevel(7, 6).outcome).toBe('portal');
+      expect(playSeededHardLevel(7, 7).outcome).toBe('portal');
     },
     DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
   );

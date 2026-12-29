@@ -1085,8 +1085,8 @@ export function useAudioEffects(
     return unsub;
   }, []);
 
-  // throttle planet/Comet proximity scanning to ~30 Hz
-  const audioProximityFrameCountRef = useRef(0);
+  // throttle planet/Comet proximity scanning to ~30 Hz, staggered onto odd frames away from background drift
+  const audioProximityFrameCountRef = useRef(1);
 
   useFrame(() => {
     const state = useGameStore.getState();

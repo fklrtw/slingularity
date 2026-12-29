@@ -103,4 +103,32 @@ describe('OffscreenTargetIndicator', () => {
     animationFrameCallback?.(48);
     expect(indicatorElement.classList.contains('is-visible')).toBe(false);
   });
+
+  it('should cache viewport dimensions and skip redundant DOM writes on unchanged frames', () => {
+    const innerWidthGetter = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1000);
+    const offscreenTargetRef = {
+      current: {
+        visible: true,
+        normalizedDeviceX: 2.0,
+        normalizedDeviceY: 0,
+        angleRadians: 0,
+        distance: 500,
+        isPortal: false,
+      },
+    } as RefObject<OffscreenTargetIndicatorState>;
+
+    render(<OffscreenTargetIndicator offscreenTargetRef={offscreenTargetRef} />);
+    const indicatorElement = screen.getByTestId('offscreen-target-indicator');
+    const toggleSpy = vi.spyOn(indicatorElement.classList, 'toggle');
+    const transformSetterSpy = vi.spyOn(indicatorElement.style, 'transform', 'set');
+
+    const readsAfterMount = innerWidthGetter.mock.calls.length;
+    animationFrameCallback?.(16);
+    animationFrameCallback?.(32);
+    animationFrameCallback?.(48);
+
+    expect(innerWidthGetter.mock.calls.length).toBe(readsAfterMount);
+    expect(toggleSpy).toHaveBeenCalledTimes(2); // is-visible + is-portal once each
+    expect(transformSetterSpy).toHaveBeenCalledTimes(1);
+  });
 });

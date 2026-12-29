@@ -1340,4 +1340,57 @@ describe('useCameraEffects', () => {
     expect(mockCamera.position.x).toBeCloseTo(0, 5);
     expect(mockCamera.position.y).toBeCloseTo(100, 5);
   });
+
+  it('subscribes only to settings.cameraMode rather than the full settings object', () => {
+    const capturedSelectors: Array<(state: GameState) => unknown> = [];
+    const baseState = {
+      resetCounter: 0,
+      settings: {
+        cameraMode: 'heliocentric' as const,
+        sfxVolume: 1.0,
+        musicVolume: 1.0,
+        detailLevel: 'high' as const,
+      },
+    } as unknown as GameState;
+
+    vi.mocked(useGameStore).mockImplementation((selector: (state: GameState) => unknown) => {
+      capturedSelectors.push(selector);
+      return selector(baseState);
+    });
+    (useGameStore as any).__mockState = baseState;
+
+    renderHook(() =>
+      useCameraEffects({
+        spaceshipRef: { current: null },
+        systemRef,
+      }),
+    );
+
+    const unrelatedSettingsChange = {
+      ...baseState,
+      settings: {
+        ...baseState.settings,
+        sfxVolume: 0.2,
+        detailLevel: 'low' as const,
+      },
+    } as unknown as GameState;
+    const cameraModeChange = {
+      ...baseState,
+      settings: {
+        ...baseState.settings,
+        cameraMode: 'aligned' as const,
+      },
+    } as unknown as GameState;
+
+    // every selector must stay unchanged on unrelated settings updates
+    for (const selector of capturedSelectors) {
+      expect(Object.is(selector(unrelatedSettingsChange), selector(baseState))).toBe(true);
+    }
+    // cameraMode selector must react when cameraMode changes
+    expect(
+      capturedSelectors.some(
+        (selector) => !Object.is(selector(cameraModeChange), selector(baseState)),
+      ),
+    ).toBe(true);
+  });
 });

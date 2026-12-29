@@ -265,7 +265,7 @@ export function useCameraEffects({
 }: UseCameraEffectsProps) {
   const { camera } = useThree();
   const resetCounter = useGameStore((s) => s.resetCounter);
-  const settings = useGameStore((s) => s.settings);
+  const cameraMode = useGameStore((s) => s.settings.cameraMode);
 
   // persistent refs for smooth interpolation across frames
   const smoothCenterRef = useRef(new Vector3());
@@ -326,9 +326,9 @@ export function useCameraEffects({
 
     // determine active config based on current camera mode
     const config =
-      settings.cameraMode === 'ship'
+      cameraMode === 'ship'
         ? CAMERA_CONFIG_SHIP
-        : settings.cameraMode === 'aligned'
+        : cameraMode === 'aligned'
           ? CAMERA_CONFIG_ALIGNED
           : CAMERA_CONFIG_HELIOCENTRIC;
 
@@ -418,13 +418,13 @@ export function useCameraEffects({
 
     // determine desired camera 'up' orientation before computing rotated framing distances
     const targetUp = _vUp.set(0, 1, 0);
-    if (settings.cameraMode === 'aligned' && portalPosition) {
+    if (cameraMode === 'aligned' && portalPosition) {
       // align 'up' with the portal direction
       targetUp.copy(portalPosition).sub(APP_SUN_POS).normalize();
       if (targetUp.lengthSq() < 0.01) {
         targetUp.set(0, 1, 0);
       }
-    } else if (settings.cameraMode === 'ship' && spaceshipRef.current) {
+    } else if (cameraMode === 'ship' && spaceshipRef.current) {
       // align 'up' with the ship's own orientation (local 'up')
       targetUp.set(0, 1, 0).applyQuaternion(spaceshipRef.current.quaternion).normalize();
       if (targetUp.lengthSq() < 0.01) {
@@ -441,7 +441,7 @@ export function useCameraEffects({
 
     let targetDistance: number;
 
-    if (settings.cameraMode === 'ship') {
+    if (cameraMode === 'ship') {
       // centered strictly on the ship with rotation-invariant zoom-out for distant targets
       _targetCenter.copy(shipPosition);
       if (nextTargetPosition) {
@@ -453,7 +453,7 @@ export function useCameraEffects({
       } else {
         targetDistance = CAMERA_CONFIG_SHIP.dist;
       }
-    } else if (settings.cameraMode === 'aligned' && portalPosition) {
+    } else if (cameraMode === 'aligned' && portalPosition) {
       // mode where sun-portal defines the 'North' axis
       const axis = _v1.copy(portalPosition).sub(APP_SUN_POS).normalize();
 
@@ -541,7 +541,7 @@ export function useCameraEffects({
     }
 
     // apply additive margin and minimum distance floor for non-ship modes
-    if (settings.cameraMode !== 'ship' && 'minDist' in config && 'addDist' in config) {
+    if (cameraMode !== 'ship' && 'minDist' in config && 'addDist' in config) {
       targetDistance = Math.max(targetDistance + config.addDist, config.minDist);
     }
 

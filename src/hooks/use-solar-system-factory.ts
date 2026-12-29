@@ -50,7 +50,7 @@ import {
 } from '../physics/solar-system-physics';
 import { useGameStore } from '../store';
 import { scaleAsymptotic } from '../utils/difficulty';
-import { seededRandom } from '../utils/random';
+import { seededRandom, shuffleInPlace } from '../utils/random';
 import { useThemeColors } from './use-theme-colors';
 
 /**
@@ -125,8 +125,11 @@ export function useSolarSystemFactory(level: number, resetCounter: number): Syst
       },
     ];
 
-    // convert palette to hex strings and randomize
-    const colors = planetPalette.map((c) => c.getStyle()).sort(() => rng() - 0.5);
+    // convert palette to hex strings and shuffle with unbiased Fisher-Yates
+    const colors = shuffleInPlace(
+      planetPalette.map((color) => color.getStyle()),
+      rng,
+    );
     // calculate planet count asymptotically so high-level systems stay realistic and playable
     const count = Math.max(
       1,
@@ -449,6 +452,18 @@ export function useSolarSystemFactory(level: number, resetCounter: number): Syst
       isFixedTimestepDriven: false,
       previousPlanetPositions: p.map((body) => body.position.clone()),
       previousPortalPosition: portalPosition.clone(),
+      highFrequencyTelemetry: {
+        sunRadius: SUN_CORE_SIZE,
+        previousSunRadius: SUN_CORE_SIZE,
+        hasPendingSunUpdate: false,
+        reachedSupernovaBoundary: false,
+        reachedCollapseTarget: false,
+        velocity: 0,
+        distToSun: 0,
+        pendingDistanceDelta: 0,
+        pendingTelemetryDt: 0,
+        hasPendingTelemetry: false,
+      },
       stepSpaceshipPhysics: null,
       onBeforePhysicsTick: null,
     };

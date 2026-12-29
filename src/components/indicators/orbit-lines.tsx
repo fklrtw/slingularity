@@ -79,6 +79,7 @@ export function OrbitLines({ systemData }: OrbitLinesProps) {
       position={APP_SUN_POS}
       geometry={geometry}
       frustumCulled={false}
+      matrixAutoUpdate={false}
     >
       <lineDashedMaterial
         vertexColors
