@@ -6,7 +6,7 @@
   ],
   "dependencies": {
     "@fontsource/material-symbols-outlined": "6.0.0",
-    "@fontsource/tiny5": "5.3.0",
+    "@fontsource/tiny5": "6.0.0",
     "@kabelsalat/web": "0.4.1",
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
