@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/fklrtw/slingularity/compare/slingularity-v0.2.1...slingularity-v0.3.0) (2026-12-29)
+
+
+### Features
+
+* add Newtonian Comets, FPS cap, HUD updates ([1adee71](https://github.com/fklrtw/slingularity/commit/1adee71a195a581fdfefbaa5226a7c334a7064fc))
+
 ## [0.2.1](https://github.com/fklrtw/slingularity/compare/slingularity-v0.2.0...slingularity-v0.2.1) (2026-12-29)
 
 
