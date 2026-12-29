@@ -37,6 +37,9 @@ import {
   convertVelocityToPlanetFrame,
 } from './spaceship-physics';
 
+// extended timeout for headless multi-hop simulation tests under coverage instrumentation
+const DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS = 30_000;
+
 /**
  * Creates a deterministic sun body at the origin for planner tests
  */
@@ -1034,38 +1037,42 @@ describe('planDemoPlayerRelease', () => {
     );
   });
 
-  it('reaches the portal across multiple initial angles and difficulties at 60 FPS', () => {
-    const testAngles = [
-      Math.PI / 2,
-      Math.PI / 2 + 0.35,
-      Math.PI / 2 - 0.35,
-      0.2,
-      Math.PI + 0.6,
-      -Math.PI / 3,
-    ];
-    for (const angle of testAngles) {
-      for (const difficultyKey of ['easy', 'normal', 'hard'] as const) {
-        const sun = createTestSun();
-        const planetOne = createTestPlanet({
-          name: 'Planet 1',
-          orbitRadius: 95,
-          planetRadius: 8,
-          atmosphereRadius: 24,
-          angle,
-        });
-        const result = simulateLevelWithDemoPlayer({
-          planets: [sun, planetOne],
-          totalPlanets: 1,
-          difficultyKey,
-          avoidFullOrbits: true,
-          liveStepDeltaTime: (1 / 60) * 0.1,
-        });
-        expect(result.outcome, `angle=${angle.toFixed(2)} difficulty=${difficultyKey}`).toBe(
-          'portal',
-        );
+  it(
+    'reaches the portal across multiple initial angles and difficulties at 60 FPS',
+    () => {
+      const testAngles = [
+        Math.PI / 2,
+        Math.PI / 2 + 0.35,
+        Math.PI / 2 - 0.35,
+        0.2,
+        Math.PI + 0.6,
+        -Math.PI / 3,
+      ];
+      for (const angle of testAngles) {
+        for (const difficultyKey of ['easy', 'normal', 'hard'] as const) {
+          const sun = createTestSun();
+          const planetOne = createTestPlanet({
+            name: 'Planet 1',
+            orbitRadius: 95,
+            planetRadius: 8,
+            atmosphereRadius: 24,
+            angle,
+          });
+          const result = simulateLevelWithDemoPlayer({
+            planets: [sun, planetOne],
+            totalPlanets: 1,
+            difficultyKey,
+            avoidFullOrbits: true,
+            liveStepDeltaTime: (1 / 60) * 0.1,
+          });
+          expect(result.outcome, `angle=${angle.toFixed(2)} difficulty=${difficultyKey}`).toBe(
+            'portal',
+          );
+        }
       }
-    }
-  });
+    },
+    DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
+  );
 
   it('populates releaseVelocity and lastDiagnostics only when collectDiagnostics is true', () => {
     const sun = createTestSun();
@@ -2027,30 +2034,54 @@ describe('Demo Player on seeded real levels', () => {
     });
   }
 
-  it('completes the seeded level 4 (reset counter 240) on Hard in the headless simulation', () => {
-    // the headless run has no camera visibility limits or worker latency, so it is only a baseline
-    expect(playSeededHardLevel(4, 240).outcome).toBe('portal');
-  });
+  it(
+    'completes the seeded level 4 (reset counter 240) on Hard in the headless simulation',
+    () => {
+      // the headless run has no camera visibility limits or worker latency, so it is only a baseline
+      expect(playSeededHardLevel(4, 240).outcome).toBe('portal');
+    },
+    DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
+  );
 
-  it('completes the seeded level 5 (reset counter 1101) on Hard in the headless simulation', () => {
-    expect(playSeededHardLevel(5, 1101).outcome).toBe('portal');
-  });
+  it(
+    'completes the seeded level 5 (reset counter 1101) on Hard in the headless simulation',
+    () => {
+      expect(playSeededHardLevel(5, 1101).outcome).toBe('portal');
+    },
+    DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
+  );
 
-  it('completes the seeded level 3 (reset counter 8) on Hard in the headless simulation', () => {
-    expect(playSeededHardLevel(3, 8).outcome).toBe('portal');
-  });
+  it(
+    'completes the seeded level 3 (reset counter 8) on Hard in the headless simulation',
+    () => {
+      expect(playSeededHardLevel(3, 8).outcome).toBe('portal');
+    },
+    DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
+  );
 
-  it('completes the seeded level 6 (reset counter 5) on Hard in the headless simulation', () => {
-    expect(playSeededHardLevel(6, 5).outcome).toBe('portal');
-  });
+  it(
+    'completes the seeded level 6 (reset counter 5) on Hard in the headless simulation',
+    () => {
+      expect(playSeededHardLevel(6, 5).outcome).toBe('portal');
+    },
+    DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
+  );
 
-  it('completes the seeded level 5 (reset counter 4) on Hard in the headless simulation', () => {
-    expect(playSeededHardLevel(5, 4).outcome).toBe('portal');
-  });
+  it(
+    'completes the seeded level 5 (reset counter 4) on Hard in the headless simulation',
+    () => {
+      expect(playSeededHardLevel(5, 4).outcome).toBe('portal');
+    },
+    DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
+  );
 
-  it('completes the seeded level 7 (reset counter 6) on Hard in the headless simulation', () => {
-    expect(playSeededHardLevel(7, 6).outcome).toBe('portal');
-  });
+  it(
+    'completes the seeded level 7 (reset counter 6) on Hard in the headless simulation',
+    () => {
+      expect(playSeededHardLevel(7, 6).outcome).toBe('portal');
+    },
+    DEMO_PLAYER_SIMULATION_TEST_TIMEOUT_MS,
+  );
 });
 
 describe('Demo Player #debug trace regressions', () => {
